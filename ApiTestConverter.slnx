@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ApiTestConverter.Cli/ApiTestConverter.Cli.csproj" />
+    <Project Path="src/ApiTestConverter.Core/ApiTestConverter.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ApiTestConverter.Tests/ApiTestConverter.Tests.csproj" />
+  </Folder>
+</Solution>

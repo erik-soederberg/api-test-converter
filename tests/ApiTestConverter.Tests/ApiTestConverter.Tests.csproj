@@ -22,4 +22,8 @@
     <ProjectReference Include="..\..\src\ApiTestConverter.Core\ApiTestConverter.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="../../demo/collections/**/*.json" LinkBase="TestData" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

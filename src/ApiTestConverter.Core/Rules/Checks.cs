@@ -1,0 +1,95 @@
+namespace ApiTestConverter.Core.Rules;
+
+/// <summary>
+/// The result of converting one Postman test script: the checks the rules recognized,
+/// and the source of everything else.
+/// </summary>
+/// <param name="Checks">One check per recognized <c>pm.test</c> or <c>tests["..."]</c>, in source order.</param>
+/// <param name="Remaining">
+/// Source of the statements that were not converted, or <see langword="null"/> if everything was converted.
+/// </param>
+/// <param name="UnconvertedCheckCount">Number of <c>pm.test</c> and <c>tests["..."]</c> that were not converted.</param>
+/// <param name="HandledElsewhere">
+/// Source of statements that the generated project handles in another way, such as saving the Bearer token.
+/// </param>
+public sealed record ScriptConversion(
+    IReadOnlyList<Check> Checks,
+    string? Remaining,
+    int UnconvertedCheckCount,
+    IReadOnlyList<string> HandledElsewhere)
+{
+    /// <summary>Nothing to convert.</summary>
+    public static ScriptConversion Empty { get; } = new([], null, 0, []);
+}
+
+/// <summary>A Postman check (<c>pm.test</c>) with all its assertions. Becomes one entry in <c>Assert.Multiple</c>.</summary>
+/// <param name="Name">The name given to <c>pm.test</c>.</param>
+/// <param name="Assertions">The assertions in the check, in source order.</param>
+public sealed record Check(string Name, IReadOnlyList<Assertion> Assertions);
+
+/// <summary>
+/// One assertion on the response. The model is neutral: it says what is checked, not how,
+/// so the generator decides the C# and the analyze report can count the kinds.
+/// </summary>
+public abstract record Assertion;
+
+/// <summary>The status code is exactly <paramref name="Code"/>.</summary>
+public sealed record StatusEquals(int Code) : Assertion;
+
+/// <summary>The status code is 2xx (<c>pm.response.to.be.ok</c>).</summary>
+public sealed record StatusIsSuccess : Assertion;
+
+/// <summary>The response has the header.</summary>
+public sealed record HeaderExists(string Name) : Assertion;
+
+/// <summary>The header has exactly this value.</summary>
+public sealed record HeaderEquals(string Name, string Value) : Assertion;
+
+/// <summary>The header value contains this text.</summary>
+public sealed record HeaderContains(string Name, string Value) : Assertion;
+
+/// <summary>The response came in less than <paramref name="Milliseconds"/>.</summary>
+public sealed record ResponseTimeBelow(double Milliseconds) : Assertion;
+
+/// <summary>The JSON value at <paramref name="Path"/> equals <paramref name="ExpectedJson"/>, compared by content.</summary>
+public sealed record JsonEquals(JsonPath Path, string ExpectedJson) : Assertion;
+
+/// <summary>The JSON value at <paramref name="Path"/> is of a type: string, number, boolean, object, array or null.</summary>
+public sealed record JsonIsType(JsonPath Path, string Type) : Assertion;
+
+/// <summary>The JSON object at <paramref name="Path"/> has the property.</summary>
+public sealed record JsonHasProperty(JsonPath Path, string Property) : Assertion;
+
+/// <summary>The JSON array or string at <paramref name="Path"/> has this length.</summary>
+public sealed record JsonLength(JsonPath Path, int Length) : Assertion;
+
+/// <summary>The response text equals <paramref name="Expected"/>, with line breaks normalized.</summary>
+public sealed record TextEquals(string Expected) : Assertion;
+
+/// <summary>The response text contains <paramref name="Expected"/>.</summary>
+public sealed record TextContains(string Expected) : Assertion;
+
+/// <summary>A path into a JSON value, for example <c>data.items[0].id</c>.</summary>
+public sealed record JsonPath(IReadOnlyList<JsonPathSegment> Segments)
+{
+    /// <summary>The whole response.</summary>
+    public static JsonPath Root { get; } = new([]);
+
+    /// <summary>This path followed by <paramref name="more"/>.</summary>
+    public JsonPath Append(IEnumerable<JsonPathSegment> more) => new([.. Segments, .. more]);
+
+    public bool Equals(JsonPath? other) => other is not null && Segments.SequenceEqual(other.Segments);
+
+    public override int GetHashCode() => Segments.Count;
+
+    public override string ToString() =>
+        string.Concat(Segments.Select((s, i) => s.Index is { } index ? $"[{index}]" : (i == 0 ? s.Property : $".{s.Property}")));
+}
+
+/// <summary>One step in a <see cref="JsonPath"/>: a property name or an array index.</summary>
+public sealed record JsonPathSegment(string? Property, int? Index)
+{
+    public static JsonPathSegment Of(string property) => new(property, null);
+
+    public static JsonPathSegment Of(int index) => new(null, index);
+}

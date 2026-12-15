@@ -37,7 +37,8 @@ public class XunitProjectGeneratorTests
                 "appsettings.json", "appsettings.DemoLocal.json", "appsettings.DemoTest.json",
                 "Infrastructure/ApiSettings.cs", "Infrastructure/ApiVariables.cs", "Infrastructure/ApiAuth.cs",
                 "Infrastructure/AuthHandler.cs", "Infrastructure/ApiClientFixture.cs", "Infrastructure/ApiCollection.cs",
-                "Infrastructure/ApiTestBase.cs",
+                "Infrastructure/ApiTestBase.cs", "Infrastructure/ApiResponse.cs", "Infrastructure/ResponseAssert.cs",
+                "Infrastructure/JsonAssert.cs", "Infrastructure/TextAssert.cs",
                 "AuthTests.cs", "HealthTests.cs", "TicketsTests.cs", "CommentsTests.cs", "UsersTests.cs",
             },
             project.Files.Select(f => f.Path));
@@ -112,6 +113,83 @@ public class XunitProjectGeneratorTests
         Assert.DoesNotContain("request.Headers.TryAddWithoutValidation(\"Content-Type\"", tickets);
     }
 
+    // ----- Rules (D1, D5, D6, D11, D13, D14) -----
+
+    [Fact]
+    public async Task Demo_checks_are_counted()
+    {
+        var project = await GenerateDemoAsync();
+
+        // 29 checks in the demo collection: 23 by rules, 6 left for later (D2, D4, D9, D12).
+        Assert.Equal(23, project.CheckCount);
+        Assert.Equal(6, project.UnconvertedCheckCount);
+    }
+
+    [Fact]
+    public async Task All_checks_of_a_request_are_in_one_Assert_Multiple()
+    {
+        var project = await GenerateDemoAsync();
+        var tickets = Content(project, "TicketsTests.cs");
+
+        Assert.Contains(
+            """
+                    Assert.Multiple(
+                        Check("Status code is 200", () => Assert.Equal(200, response.StatusCode)),
+                        Check("Id is 1", () => JsonAssert.Equal("1", response.Json, "id")),
+            """.ReplaceLineEndings("\n"),
+            tickets);
+    }
+
+    [Fact]
+    public async Task Legacy_checks_are_converted()
+    {
+        var project = await GenerateDemoAsync();
+        var health = Content(project, "HealthTests.cs");
+
+        Assert.Contains("Check(\"Body says Healthy\", () => Assert.Contains(\"Healthy\", response.Text))", health);
+        Assert.DoesNotContain("TODO", health);
+    }
+
+    [Fact]
+    public async Task Long_expected_json_is_a_formatted_constant()
+    {
+        var project = await GenerateDemoAsync();
+        var users = Content(project, "UsersTests.cs");
+
+        Assert.Contains("const string expected = \"\"\"", users);
+        Assert.Contains("            \"name\": \"Anna Lund\",", users);
+        Assert.Contains("JsonAssert.Equal(expected, response.Json)", users);
+    }
+
+    [Fact]
+    public async Task Expected_text_is_compared_with_line_breaks_normalized()
+    {
+        var project = await GenerateDemoAsync();
+
+        Assert.Contains("TextAssert.Equal(\"Ticket 1\\r\\nTitle:", Content(project, "TicketsTests.cs"));
+    }
+
+    [Fact]
+    public async Task Only_what_is_not_converted_is_left_as_todo()
+    {
+        var project = await GenerateDemoAsync();
+        var tickets = Content(project, "TicketsTests.cs");
+
+        Assert.Contains("// TODO: The rest of the test script from the request is not converted:", tickets);
+        Assert.Contains("//   pm.test(\"Only open tickets\", function () {", tickets);
+        Assert.DoesNotContain("//   pm.test(\"Status code is 200\"", tickets);
+    }
+
+    [Fact]
+    public async Task Saving_the_token_in_the_token_request_is_left_to_the_fixture()
+    {
+        var project = await GenerateDemoAsync();
+        var auth = Content(project, "AuthTests.cs");
+
+        Assert.Contains("// Done once by ApiClientFixture: pm.collectionVariables.set(\"token\", json.access_token);", auth);
+        Assert.DoesNotContain("TODO", auth);
+    }
+
     // ----- Auth (D8) -----
 
     [Theory]
@@ -177,7 +255,7 @@ public class XunitProjectGeneratorTests
         Assert.Equal("Get token", project.TokenRequestName);
         Assert.Contains("Variables.Resolve(\"{{baseUrl}}/api/auth/token\")", fixture);
         Assert.Contains("await SendAsync(request, ApiAuth.Basic(\"{{apiUser}}\", \"{{apiPassword}}\"));", fixture);
-        Assert.Contains("await SaveFromJsonAsync(response, \"token\", \"access_token\", \"Get token\");", fixture);
+        Assert.Contains("SaveFromJson(response, \"token\", \"access_token\", \"Get token\");", fixture);
     }
 
     [Fact]

@@ -11,6 +11,8 @@ namespace ApiTestConverter.Core.Generation;
 /// <param name="TokenRequestName">
 /// The request the fixture uses to fetch the Bearer token once, or <see langword="null"/> if there is none.
 /// </param>
+/// <param name="CheckCount">Postman checks (pm.test and tests["..."]) that the rules converted.</param>
+/// <param name="UnconvertedCheckCount">Postman checks that were left as TODO.</param>
 public sealed record GeneratedProject(
     string Name,
     IReadOnlyList<GeneratedFile> Files,
@@ -19,7 +21,9 @@ public sealed record GeneratedProject(
     int TodoCount,
     IReadOnlyList<string> SecretEnvironmentVariables,
     IReadOnlyList<string> Environments,
-    string? TokenRequestName);
+    string? TokenRequestName,
+    int CheckCount,
+    int UnconvertedCheckCount);
 
 /// <summary>One generated file.</summary>
 /// <param name="Path">Path relative to the project folder, with "/" as separator.</param>

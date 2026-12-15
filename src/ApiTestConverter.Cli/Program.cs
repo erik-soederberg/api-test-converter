@@ -1,1 +1,3 @@
-﻿Console.WriteLine("Hello, World!");
+﻿using ApiTestConverter.Cli;
+
+return await CommandLine.RunAsync(args, Console.Out, Console.Error);

@@ -59,6 +59,7 @@ internal static class ConvertCommand
         {
             $"Created {project.Name} in {directory}",
             $"  {project.ClassCount} test classes, {project.TestCount} tests, {project.TodoCount} TODOs",
+            $"  Postman checks: {project.CheckCount} converted by rules, {project.UnconvertedCheckCount} left as TODO",
         };
 
         if (project.Environments.Count > 0)

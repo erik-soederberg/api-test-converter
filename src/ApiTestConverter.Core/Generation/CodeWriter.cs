@@ -50,6 +50,12 @@ internal sealed class CodeWriter(int indent = 0)
         Line("}" + suffix);
     }
 
+    /// <summary>Indents the following lines one more level, for example the arguments of a long call.</summary>
+    public void Indent() => _indent++;
+
+    /// <summary>Removes one level of indentation.</summary>
+    public void Unindent() => _indent--;
+
     /// <summary>Writes a TODO comment for something that was not converted.</summary>
     public void Todo(string text)
     {

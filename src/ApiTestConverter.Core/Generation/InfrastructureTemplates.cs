@@ -303,24 +303,32 @@ internal static class InfrastructureTemplates
                 return Task.CompletedTask;
             }
 
-            /// <summary>Sends a request with the given authentication.</summary>
-            public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, ApiAuth auth)
+            /// <summary>
+            /// Sends a request with the given authentication and reads the whole response.
+            /// The time includes reading the body, as Postman's response time does.
+            /// </summary>
+            public async Task<ApiResponse> SendAsync(HttpRequestMessage request, ApiAuth auth)
             {
                 request.Options.Set(ApiAuth.OptionsKey, auth);
-                return Client.SendAsync(request);
+
+                var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+                HttpResponseMessage message = await Client.SendAsync(request);
+                string text = await message.Content.ReadAsStringAsync();
+                stopwatch.Stop();
+
+                return new ApiResponse(message, text, stopwatch.Elapsed);
             }
 
             /// <summary>Reads a value from a JSON response and saves it as a variable.</summary>
-            private async Task SaveFromJsonAsync(HttpResponseMessage response, string variable, string jsonPath, string requestName)
+            private void SaveFromJson(ApiResponse response, string variable, string jsonPath, string requestName)
             {
-                if (!response.IsSuccessStatusCode)
+                if (!response.Message.IsSuccessStatusCode)
                 {
                     throw new InvalidOperationException(
-                        $"Could not get \"{variable}\": the request \"{requestName}\" returned {(int)response.StatusCode} {response.ReasonPhrase}.");
+                        $"Could not get \"{variable}\": the request \"{requestName}\" returned {response.StatusCode} {response.Message.ReasonPhrase}.");
                 }
 
-                using System.Text.Json.JsonDocument json = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-                System.Text.Json.JsonElement value = json.RootElement;
+                System.Text.Json.JsonElement value = response.Json;
 
                 foreach (string property in jsonPath.Split('.'))
                 {
@@ -365,9 +373,246 @@ internal static class InfrastructureTemplates
             /// <summary>Replaces {{name}} with the value of the variable.</summary>
             protected string Resolve(string text) => Fixture.Variables.Resolve(text);
 
-            /// <summary>Sends a request with the given authentication.</summary>
-            protected Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, ApiAuth auth) =>
+            /// <summary>Sends a request with the given authentication and reads the whole response.</summary>
+            protected Task<ApiResponse> SendAsync(HttpRequestMessage request, ApiAuth auth) =>
                 Fixture.SendAsync(request, auth);
+
+            /// <summary>
+            /// One Postman check (pm.test) for <c>Assert.Multiple</c>. If it fails, the message starts
+            /// with the name of the check, so it is clear which Postman test failed.
+            /// </summary>
+            protected static Action Check(string name, Action assertion) => () =>
+            {
+                try
+                {
+                    assertion();
+                }
+                catch (Exception ex)
+                {
+                    throw new Xunit.Sdk.XunitException($"{name}: {ex.Message}");
+                }
+            };
+        }
+
+        """;
+
+    public const string ApiResponse =
+        """
+        using System.Text.Json;
+
+        namespace __NAMESPACE__.Infrastructure;
+
+        /// <summary>A response that has been read in full, with the time it took.</summary>
+        public sealed class ApiResponse(HttpResponseMessage message, string text, TimeSpan elapsed) : IDisposable
+        {
+            private JsonElement? _json;
+
+            public HttpResponseMessage Message { get; } = message;
+
+            public int StatusCode => (int)Message.StatusCode;
+
+            /// <summary>The body as text.</summary>
+            public string Text { get; } = text;
+
+            /// <summary>Time from sending the request until the whole body was read.</summary>
+            public TimeSpan Elapsed { get; } = elapsed;
+
+            /// <summary>The body as JSON. Fails with a clear message if the body is not JSON.</summary>
+            public JsonElement Json => _json ??= ParseJson();
+
+            /// <summary>The value of a header, or <see langword="null"/> if the response does not have it.</summary>
+            public string? Header(string name) =>
+                Message.Headers.TryGetValues(name, out IEnumerable<string>? values)
+                || Message.Content.Headers.TryGetValues(name, out values)
+                    ? string.Join(", ", values)
+                    : null;
+
+            public void Dispose() => Message.Dispose();
+
+            private JsonElement ParseJson()
+            {
+                try
+                {
+                    using JsonDocument document = JsonDocument.Parse(Text);
+                    return document.RootElement.Clone();
+                }
+                catch (JsonException ex)
+                {
+                    string start = Text.Length > 100 ? Text[..100] + "..." : Text;
+                    throw new Xunit.Sdk.XunitException($"The response is not JSON ({ex.Message}). It starts with: {start}");
+                }
+            }
+        }
+
+        """;
+
+    public const string ResponseAssert =
+        """
+        namespace __NAMESPACE__.Infrastructure;
+
+        /// <summary>Assertions on the status, headers and time of a response.</summary>
+        public static class ResponseAssert
+        {
+            public static void IsSuccess(ApiResponse response)
+            {
+                if (response.StatusCode is < 200 or > 299)
+                {
+                    Assert.Fail($"Expected a 2xx status code but was {response.StatusCode}.");
+                }
+            }
+
+            public static void HasHeader(string name, ApiResponse response)
+            {
+                if (response.Header(name) is null)
+                {
+                    Assert.Fail($"The header {name} is missing.");
+                }
+            }
+
+            public static void HeaderEquals(string name, string expected, ApiResponse response)
+            {
+                HasHeader(name, response);
+                Assert.Equal(expected, response.Header(name));
+            }
+
+            public static void HeaderContains(string name, string expected, ApiResponse response)
+            {
+                HasHeader(name, response);
+                Assert.Contains(expected, response.Header(name)!);
+            }
+
+            public static void TimeBelow(double milliseconds, ApiResponse response)
+            {
+                if (response.Elapsed.TotalMilliseconds >= milliseconds)
+                {
+                    Assert.Fail($"Expected a response in less than {milliseconds} ms but it took {response.Elapsed.TotalMilliseconds:0} ms.");
+                }
+            }
+        }
+
+        """;
+
+    public const string JsonAssert =
+        """
+        using System.Text.Json;
+
+        namespace __NAMESPACE__.Infrastructure;
+
+        /// <summary>
+        /// Assertions on JSON, compared by content: the order of properties and the formatting do not
+        /// matter, numbers are compared by value. This is how Postman's <c>eql</c> compares.
+        /// </summary>
+        public static class JsonAssert
+        {
+            private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
+            /// <summary>The value at <paramref name="path"/> equals <paramref name="expectedJson"/>.</summary>
+            /// <param name="path">Property names (string) and array indexes (int), from the root.</param>
+            public static void Equal(string expectedJson, JsonElement actual, params object[] path)
+            {
+                JsonElement value = At(actual, path);
+                using JsonDocument expected = JsonDocument.Parse(expectedJson);
+
+                if (!JsonElement.DeepEquals(expected.RootElement, value))
+                {
+                    Assert.Fail($"{Describe(path)}: expected\n{Format(expected.RootElement)}\nbut was\n{Format(value)}");
+                }
+            }
+
+            /// <summary>The value is a string, number, boolean, object, array or null.</summary>
+            public static void IsType(string type, JsonElement actual, params object[] path)
+            {
+                JsonElement value = At(actual, path);
+                string kind = value.ValueKind switch
+                {
+                    JsonValueKind.String => "string",
+                    JsonValueKind.Number => "number",
+                    JsonValueKind.True or JsonValueKind.False => "boolean",
+                    JsonValueKind.Object => "object",
+                    JsonValueKind.Array => "array",
+                    _ => "null",
+                };
+
+                if (kind != type)
+                {
+                    Assert.Fail($"{Describe(path)}: expected a {type} but was a {kind}: {Format(value)}");
+                }
+            }
+
+            public static void HasProperty(string property, JsonElement actual, params object[] path)
+            {
+                JsonElement value = At(actual, path);
+                if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(property, out _))
+                {
+                    Assert.Fail($"{Describe(path)}: expected the property \"{property}\" in {Format(value)}");
+                }
+            }
+
+            /// <summary>The array or string has <paramref name="length"/> elements or characters.</summary>
+            public static void Length(int length, JsonElement actual, params object[] path)
+            {
+                JsonElement value = At(actual, path);
+                int? actualLength = value.ValueKind switch
+                {
+                    JsonValueKind.Array => value.GetArrayLength(),
+                    JsonValueKind.String => value.GetString()!.Length,
+                    _ => null,
+                };
+
+                if (actualLength != length)
+                {
+                    Assert.Fail($"{Describe(path)}: expected length {length} but was {actualLength?.ToString() ?? "no length"}: {Format(value)}");
+                }
+            }
+
+            /// <summary>The value at a path, or a clear failure if the path does not exist.</summary>
+            public static JsonElement At(JsonElement root, params object[] path)
+            {
+                JsonElement current = root;
+                for (int i = 0; i < path.Length; i++)
+                {
+                    switch (path[i])
+                    {
+                        case string property when current.ValueKind == JsonValueKind.Object && current.TryGetProperty(property, out JsonElement next):
+                            current = next;
+                            break;
+
+                        case int index when current.ValueKind == JsonValueKind.Array && index < current.GetArrayLength():
+                            current = current[index];
+                            break;
+
+                        default:
+                            Assert.Fail($"The response has no {Describe(path[..(i + 1)])}.");
+                            break;
+                    }
+                }
+
+                return current;
+            }
+
+            private static string Describe(object[] path) =>
+                path.Length == 0
+                    ? "response"
+                    : string.Concat(path.Select((p, i) => p is int index ? $"[{index}]" : i == 0 ? $"{p}" : $".{p}"));
+
+            private static string Format(JsonElement value) => JsonSerializer.Serialize(value, Indented);
+        }
+
+        """;
+
+    public const string TextAssert =
+        """
+        namespace __NAMESPACE__.Infrastructure;
+
+        /// <summary>Assertions on text.</summary>
+        public static class TextAssert
+        {
+            /// <summary>
+            /// The texts are equal when line breaks are ignored: \r\n, \r and \n count as the same.
+            /// Exported Postman files often change the line breaks of an expected text.
+            /// </summary>
+            public static void Equal(string expected, string actual) =>
+                Assert.Equal(expected.ReplaceLineEndings("\n"), actual.ReplaceLineEndings("\n"));
         }
 
         """;

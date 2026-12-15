@@ -37,18 +37,24 @@ public sealed class XunitProjectGenerator
         var classNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // "A.cs" and "a.cs" clash on Windows.
         var testCount = 0;
         var todoCount = 0;
+        var checkCount = 0;
+        var unconvertedCheckCount = 0;
+
+        // Found first: the token request's test does not need to save the token again.
+        var tokenSource = BearerTokenRule.Find(suite);
 
         foreach (var group in suite.Groups)
         {
             var className = CSharpNames.Unique(CSharpNames.ClassName(group.Name), classNames);
-            var builder = new TestClassBuilder(projectName, className, suite, group, auth);
+            var builder = new TestClassBuilder(projectName, className, suite, group, auth, tokenSource);
 
             testClasses.Add(new GeneratedFile($"{className}.cs", builder.Build()));
             testCount += builder.TestCount;
             todoCount += builder.TodoCount;
+            checkCount += builder.CheckCount;
+            unconvertedCheckCount += builder.UnconvertedCheckCount;
         }
 
-        var tokenSource = BearerTokenRule.Find(suite);
         var initialize = InitializeMethod(suite, tokenSource, auth);
         todoCount += initialize.TodoCount;
 
@@ -78,6 +84,10 @@ public sealed class XunitProjectGenerator
             .Replace(InfrastructureTemplates.InitializePlaceholder, initialize.ToString().TrimEnd('\n'), StringComparison.Ordinal)));
         files.Add(Infrastructure("ApiCollection", projectName, Template(InfrastructureTemplates.ApiCollection)));
         files.Add(Infrastructure("ApiTestBase", projectName, Template(InfrastructureTemplates.ApiTestBase)));
+        files.Add(Infrastructure("ApiResponse", projectName, Template(InfrastructureTemplates.ApiResponse)));
+        files.Add(Infrastructure("ResponseAssert", projectName, Template(InfrastructureTemplates.ResponseAssert)));
+        files.Add(Infrastructure("JsonAssert", projectName, Template(InfrastructureTemplates.JsonAssert)));
+        files.Add(Infrastructure("TextAssert", projectName, Template(InfrastructureTemplates.TextAssert)));
         files.AddRange(testClasses);
 
         return new GeneratedProject(
@@ -88,7 +98,9 @@ public sealed class XunitProjectGenerator
             todoCount,
             secretEnvironmentVariables,
             environmentNames,
-            tokenSource?.Request.Name);
+            tokenSource?.Request.Name,
+            checkCount,
+            unconvertedCheckCount);
     }
 
     /// <summary>
@@ -207,9 +219,9 @@ public sealed class XunitProjectGenerator
         var authExpression = auth.Expression(request.Auth, code);
 
         code.Line();
-        code.Line($"using HttpResponseMessage response = await SendAsync(request, {authExpression});");
+        code.Line($"using ApiResponse response = await SendAsync(request, {authExpression});");
         code.Line(
-            $"await SaveFromJsonAsync(response, {CSharpCode.Literal(tokenSource.Variable)}, " +
+            $"SaveFromJson(response, {CSharpCode.Literal(tokenSource.Variable)}, " +
             $"{CSharpCode.Literal(tokenSource.JsonPath)}, {CSharpCode.Literal(request.Name)});");
         code.CloseBlock();
         return code;

@@ -12,7 +12,9 @@ public sealed class GeneratedProjectWriterTests : IDisposable
         ClassCount: 1,
         TestCount: 0,
         TodoCount: 0,
-        SecretEnvironmentVariables: []);
+        SecretEnvironmentVariables: [],
+        Environments: [],
+        TokenRequestName: null);
 
     public void Dispose()
     {

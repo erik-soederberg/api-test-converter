@@ -1,10 +1,12 @@
 using System.Text;
 using ApiTestConverter.Core.Model;
+using ApiTestConverter.Core.Rules;
 
 namespace ApiTestConverter.Core.Generation;
 
 /// <summary>
-/// Generates an xUnit project from a test suite: one test class per group and one test per request.
+/// Generates an xUnit project from a test suite: one test class per group and one test per request,
+/// on a base structure with settings per environment, authentication and a shared client fixture.
 /// </summary>
 /// <remarks>
 /// Scripts are not converted yet. They are kept as TODO comments with the original lines,
@@ -16,50 +18,84 @@ public sealed class XunitProjectGenerator
 
     /// <summary>Generates the project in memory. Nothing is written to disk.</summary>
     /// <param name="suite">The test suite to convert.</param>
-    /// <param name="environment">Optional environment whose variables override the suite's.</param>
-    public GeneratedProject Generate(TestSuite suite, TestEnvironment? environment = null)
+    /// <param name="environments">
+    /// Environments, each written to its own settings file. The first one is the default.
+    /// </param>
+    public GeneratedProject Generate(TestSuite suite, IReadOnlyList<TestEnvironment>? environments = null)
     {
         ArgumentNullException.ThrowIfNull(suite);
+        environments ??= [];
 
         var projectName = CSharpNames.ProjectName(suite.Name) + ".Tests";
-        var variables = MergeVariables(suite.Variables, environment?.Variables ?? []);
-        var secrets = variables
-            .Where(v => v.IsSecret)
-            .Select(v => EnvironmentVariableName(v.Key))
-            .ToList();
+        var environmentNames = EnvironmentNames(environments);
 
-        var files = new List<GeneratedFile>
-        {
-            new($"{projectName}.csproj", ProjectFile()),
-            new("Directory.Build.props", DirectoryBuildProps()),
-            new("ApiClient.cs", ApiClientFile(projectName)),
-            new("TestVariables.cs", TestVariablesFile(projectName, variables, environment?.Name)),
-        };
+        var allVariableKeys = suite.Variables.Concat(environments.SelectMany(e => e.Variables)).Select(v => v.Key);
+        var auth = new AuthCode(allVariableKeys);
 
-        // Ignore case: on Windows, "AuthTests.cs" and "AUTHTests.cs" would be the same file.
-        // Class names always end with "Tests", so they cannot clash with ApiClient or TestVariables.
-        var classNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Test classes first: they decide which extra variables AuthCode creates.
+        var testClasses = new List<GeneratedFile>();
+        var classNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // "A.cs" and "a.cs" clash on Windows.
         var testCount = 0;
         var todoCount = 0;
 
         foreach (var group in suite.Groups)
         {
             var className = CSharpNames.Unique(CSharpNames.ClassName(group.Name), classNames);
-            var testClass = new TestClassBuilder(projectName, className, suite, group);
+            var builder = new TestClassBuilder(projectName, className, suite, group, auth);
 
-            files.Add(new GeneratedFile($"{className}.cs", testClass.Build()));
-            testCount += testClass.TestCount;
-            todoCount += testClass.TodoCount;
+            testClasses.Add(new GeneratedFile($"{className}.cs", builder.Build()));
+            testCount += builder.TestCount;
+            todoCount += builder.TodoCount;
         }
 
-        return new GeneratedProject(projectName, files, suite.Groups.Count, testCount, todoCount, secrets);
+        var tokenSource = BearerTokenRule.Find(suite);
+        var initialize = InitializeMethod(suite, tokenSource, auth);
+        todoCount += initialize.TodoCount;
+
+        var secretKeys = SecretKeys(suite, environments, auth);
+        var secretEnvironmentVariables = secretKeys.Select(EnvironmentVariableName).ToList();
+
+        var files = new List<GeneratedFile>
+        {
+            new($"{projectName}.csproj", Template(ProjectFile())),
+            new("Directory.Build.props", Template(DirectoryBuildProps())),
+            new("appsettings.json", BaseSettings(suite, environmentNames.FirstOrDefault(), secretKeys, auth)),
+        };
+
+        for (var i = 0; i < environments.Count; i++)
+        {
+            files.Add(new GeneratedFile(
+                $"appsettings.{environmentNames[i]}.json",
+                EnvironmentSettings(environments[i], secretKeys)));
+        }
+
+        files.Add(Infrastructure("ApiSettings", projectName, Template(InfrastructureTemplates.ApiSettings)
+            .Replace(InfrastructureTemplates.SecretsPlaceholder + "\n", SecretsComment(secretEnvironmentVariables), StringComparison.Ordinal)));
+        files.Add(Infrastructure("ApiVariables", projectName, Template(InfrastructureTemplates.ApiVariables)));
+        files.Add(Infrastructure("ApiAuth", projectName, Template(InfrastructureTemplates.ApiAuth)));
+        files.Add(Infrastructure("AuthHandler", projectName, Template(InfrastructureTemplates.AuthHandler)));
+        files.Add(Infrastructure("ApiClientFixture", projectName, Template(InfrastructureTemplates.ApiClientFixture)
+            .Replace(InfrastructureTemplates.InitializePlaceholder, initialize.ToString().TrimEnd('\n'), StringComparison.Ordinal)));
+        files.Add(Infrastructure("ApiCollection", projectName, Template(InfrastructureTemplates.ApiCollection)));
+        files.Add(Infrastructure("ApiTestBase", projectName, Template(InfrastructureTemplates.ApiTestBase)));
+        files.AddRange(testClasses);
+
+        return new GeneratedProject(
+            projectName,
+            files,
+            suite.Groups.Count,
+            testCount,
+            todoCount,
+            secretEnvironmentVariables,
+            environmentNames,
+            tokenSource?.Request.Name);
     }
 
     /// <summary>
-    /// Name of the environment variable that overrides a Postman variable in the generated tests,
+    /// Name of the environment variable that sets a Postman variable in the generated tests,
     /// for example "baseUrl" becomes "APITEST_BASEURL".
     /// </summary>
-    /// <remarks>The generated TestVariables class uses the same rule.</remarks>
+    /// <remarks>The generated ApiSettings class uses the same rule.</remarks>
     public static string EnvironmentVariableName(string variable)
     {
         ArgumentNullException.ThrowIfNull(variable);
@@ -73,33 +109,120 @@ public sealed class XunitProjectGenerator
         return name.ToString();
     }
 
-    /// <summary>
-    /// Environment values override collection values, as in Postman. A variable is secret
-    /// if it is secret in either place.
-    /// </summary>
-    private static List<TestVariable> MergeVariables(
-        IReadOnlyList<TestVariable> suiteVariables,
-        IReadOnlyList<TestVariable> environmentVariables)
+    /// <summary>File names for the environments, for example "Demo - Local" becomes "DemoLocal".</summary>
+    private static List<string> EnvironmentNames(IReadOnlyList<TestEnvironment> environments)
     {
-        var merged = new List<TestVariable>();
-        var indexByKey = new Dictionary<string, int>(StringComparer.Ordinal);
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        return environments
+            .Select(e => CSharpNames.Unique(CSharpNames.PascalCase(e.Name, "Environment"), taken))
+            .ToList();
+    }
 
-        foreach (var variable in suiteVariables.Concat(environmentVariables))
+    /// <summary>
+    /// Variables whose values must not be written to the files: secret in the collection or in any
+    /// environment, and credentials that were written directly in Postman.
+    /// </summary>
+    private static List<string> SecretKeys(TestSuite suite, IReadOnlyList<TestEnvironment> environments, AuthCode auth) =>
+        suite.Variables
+            .Concat(environments.SelectMany(e => e.Variables))
+            .Where(v => v.IsSecret)
+            .Select(v => v.Key)
+            .Concat(auth.CreatedVariables)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+    private static string BaseSettings(TestSuite suite, string? defaultEnvironment, List<string> secretKeys, AuthCode auth)
+    {
+        var entries = suite.Variables
+            .Select(v => Entry(v.Key, v.Value, secretKeys))
+            .Concat(auth.CreatedVariables.Select(name => new SettingsFiles.Entry(name, "")));
+
+        return SettingsFiles.Base(defaultEnvironment, LastValuePerKey(entries));
+    }
+
+    private static string EnvironmentSettings(TestEnvironment environment, List<string> secretKeys) =>
+        SettingsFiles.Environment(LastValuePerKey(environment.Variables.Select(v => Entry(v.Key, v.Value, secretKeys))));
+
+    private static SettingsFiles.Entry Entry(string key, string value, List<string> secretKeys) =>
+        new(key, secretKeys.Contains(key, StringComparer.Ordinal) ? "" : value);
+
+    /// <summary>A key may only occur once in a JSON object. As in Postman, the last value wins.</summary>
+    private static List<SettingsFiles.Entry> LastValuePerKey(IEnumerable<SettingsFiles.Entry> entries)
+    {
+        var result = new List<SettingsFiles.Entry>();
+        foreach (var entry in entries)
         {
-            if (indexByKey.TryGetValue(variable.Key, out var index))
-            {
-                var isSecret = variable.IsSecret || merged[index].IsSecret;
-                merged[index] = variable with { IsSecret = isSecret };
-            }
-            else
-            {
-                indexByKey[variable.Key] = merged.Count;
-                merged.Add(variable);
-            }
+            result.RemoveAll(e => e.Key == entry.Key);
+            result.Add(entry);
         }
 
-        return merged;
+        return result;
     }
+
+    private static string SecretsComment(List<string> secretEnvironmentVariables)
+    {
+        if (secretEnvironmentVariables.Count == 0)
+        {
+            return "";
+        }
+
+        var comment = new StringBuilder("// Secrets are not written to the settings files. Set them as environment variables:\n");
+        foreach (var name in secretEnvironmentVariables)
+        {
+            comment.Append("//   ").Append(name).Append('\n');
+        }
+
+        return comment.ToString();
+    }
+
+    /// <summary>
+    /// The fixture's InitializeAsync: fetches the Bearer token once, if the collection has a request for it.
+    /// </summary>
+    private static CodeWriter InitializeMethod(TestSuite suite, TokenSource? tokenSource, AuthCode auth)
+    {
+        var code = new CodeWriter(indent: 1);
+
+        if (tokenSource is null)
+        {
+            var variable = BearerTokenRule.BearerVariable(suite);
+            if (variable is not null)
+            {
+                code.Todo(
+                    $"No request was found that saves the Bearer token \"{variable}\" from its response. " +
+                    $"Set {EnvironmentVariableName(variable)}, or fetch the token here.");
+            }
+
+            code.Line("public Task InitializeAsync() => Task.CompletedTask;");
+            return code;
+        }
+
+        var request = tokenSource.Request;
+        code.Line($"// The Bearer token \"{CSharpCode.SingleLine(tokenSource.Variable)}\" is fetched once for all tests,");
+        code.Line($"// with the Postman request \"{CSharpCode.SingleLine(request.Name)}\", which saves it from the response.");
+        code.Line("public async Task InitializeAsync()");
+        code.OpenBlock();
+        code.ScriptTodo("Pre-request script of the token request is not run:", request.Scripts.PreRequest);
+
+        RequestCode.Write(code, request, "Variables.Resolve");
+        var authExpression = auth.Expression(request.Auth, code);
+
+        code.Line();
+        code.Line($"using HttpResponseMessage response = await SendAsync(request, {authExpression});");
+        code.Line(
+            $"await SaveFromJsonAsync(response, {CSharpCode.Literal(tokenSource.Variable)}, " +
+            $"{CSharpCode.Literal(tokenSource.JsonPath)}, {CSharpCode.Literal(request.Name)});");
+        code.CloseBlock();
+        return code;
+    }
+
+    private static GeneratedFile Infrastructure(string className, string ns, string template) =>
+        new($"Infrastructure/{className}.cs", template.Replace(InfrastructureTemplates.NamespacePlaceholder, ns, StringComparison.Ordinal));
+
+    /// <summary>
+    /// A template with LF line endings. Raw string literals take the line endings of the source file,
+    /// which depend on how Git checked it out (CRLF on Windows with core.autocrlf).
+    /// </summary>
+    private static string Template(string template) => template.ReplaceLineEndings("\n");
 
     private static string ProjectFile() =>
         """
@@ -115,6 +238,7 @@ public sealed class XunitProjectGenerator
           </PropertyGroup>
 
           <ItemGroup>
+            <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.16" />
             <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
             <PackageReference Include="xunit" Version="2.9.3" />
             <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
@@ -122,6 +246,10 @@ public sealed class XunitProjectGenerator
 
           <ItemGroup>
             <Using Include="Xunit" />
+          </ItemGroup>
+
+          <ItemGroup>
+            <None Update="appsettings*.json" CopyToOutputDirectory="PreserveNewest" />
           </ItemGroup>
 
         </Project>
@@ -138,336 +266,4 @@ public sealed class XunitProjectGenerator
         </Project>
 
         """;
-
-    private static string ApiClientFile(string ns)
-    {
-        var code = new CodeWriter();
-        code.Line($"namespace {ns};");
-        code.Line();
-        code.Line("/// <summary>The HTTP client shared by all tests.</summary>");
-        code.Line("public static class ApiClient");
-        code.OpenBlock();
-        code.Line("public static HttpClient Http { get; } = new();");
-        code.CloseBlock();
-        return code.ToString();
-    }
-
-    private static string TestVariablesFile(string ns, List<TestVariable> variables, string? environmentName)
-    {
-        var code = new CodeWriter();
-        code.Line($"namespace {ns};");
-        code.Line();
-
-        var source = environmentName is null
-            ? "the Postman collection"
-            : $"the Postman collection and the environment \"{CSharpCode.SingleLine(environmentName)}\"";
-        code.Line($"// Variables from {source}.");
-        code.Line($"// Any variable can be overridden with an environment variable named {EnvironmentVariablePrefix}<NAME>,");
-        code.Line($"// for example {EnvironmentVariablePrefix}BASEURL for baseUrl.");
-
-        var secrets = variables.Where(v => v.IsSecret).ToList();
-        if (secrets.Count > 0)
-        {
-            code.Line("// Secrets are not written to this file. Set them as environment variables:");
-            foreach (var secret in secrets)
-            {
-                code.Line($"//   {EnvironmentVariableName(secret.Key)} ({CSharpCode.SingleLine(secret.Key)})");
-            }
-        }
-
-        code.Line("public static class TestVariables");
-        code.OpenBlock();
-
-        code.Line("private static readonly Dictionary<string, string> Values = new()");
-        code.OpenBlock();
-        foreach (var variable in variables.Where(v => !v.IsSecret))
-        {
-            code.Line($"[{CSharpCode.Literal(variable.Key)}] = {CSharpCode.Literal(variable.Value)},");
-        }
-
-        code.CloseBlock(";");
-        code.Line();
-
-        code.Line("/// <summary>Value of a variable, or <see langword=\"null\"/> if it is not set.</summary>");
-        code.Line("public static string? Get(string name)");
-        code.OpenBlock();
-        code.Line("string? fromEnvironment = Environment.GetEnvironmentVariable(EnvironmentVariableName(name));");
-        code.Line("if (fromEnvironment is not null)");
-        code.OpenBlock();
-        code.Line("return fromEnvironment;");
-        code.CloseBlock();
-        code.Line();
-        code.Line("return Values.TryGetValue(name, out string? value) ? value : null;");
-        code.CloseBlock();
-        code.Line();
-
-        code.Line("/// <summary>Replaces {{name}} with the value of the variable. Unknown variables are kept.</summary>");
-        code.Line("public static string Resolve(string text)");
-        code.OpenBlock();
-        code.Line("var result = new System.Text.StringBuilder();");
-        code.Line("int position = 0;");
-        code.Line();
-        code.Line("while (true)");
-        code.OpenBlock();
-        code.Line("int start = text.IndexOf(\"{{\", position, StringComparison.Ordinal);");
-        code.Line("int end = start < 0 ? -1 : text.IndexOf(\"}}\", start + 2, StringComparison.Ordinal);");
-        code.Line("if (end < 0)");
-        code.OpenBlock();
-        code.Line("break;");
-        code.CloseBlock();
-        code.Line();
-        code.Line("string? value = Get(text[(start + 2)..end]);");
-        code.Line("result.Append(text, position, start - position);");
-        code.Line("result.Append(value ?? text[start..(end + 2)]);");
-        code.Line("position = end + 2;");
-        code.CloseBlock();
-        code.Line();
-        code.Line("result.Append(text, position, text.Length - position);");
-        code.Line("return result.ToString();");
-        code.CloseBlock();
-        code.Line();
-
-        code.Line($"/// <summary>For example \"baseUrl\" becomes \"{EnvironmentVariablePrefix}BASEURL\".</summary>");
-        code.Line("public static string EnvironmentVariableName(string name)");
-        code.OpenBlock();
-        code.Line($"var builder = new System.Text.StringBuilder({CSharpCode.Literal(EnvironmentVariablePrefix)});");
-        code.Line("foreach (char c in name)");
-        code.OpenBlock();
-        code.Line("builder.Append(char.IsAsciiLetterOrDigit(c) ? char.ToUpperInvariant(c) : '_');");
-        code.CloseBlock();
-        code.Line();
-        code.Line("return builder.ToString();");
-        code.CloseBlock();
-
-        code.CloseBlock();
-        return code.ToString();
-    }
-
-    /// <summary>Builds the source of one test class and counts its tests and TODOs.</summary>
-    private sealed class TestClassBuilder(string ns, string className, TestSuite suite, TestGroup group)
-    {
-        /// <summary>Headers that belong on the content, not on the request, in HttpClient.</summary>
-        private static readonly string[] ContentHeaderNames = ["Allow", "Expires", "Last-Modified"];
-
-        private readonly CodeWriter _code = new();
-
-        public int TestCount { get; private set; }
-
-        public int TodoCount { get; private set; }
-
-        public string Build()
-        {
-            _code.Line($"namespace {ns};");
-            _code.Line();
-            _code.Line($"// Tests from the Postman folder \"{CSharpCode.SingleLine(group.Name)}\".");
-            _code.Line($"public class {className}");
-            _code.OpenBlock();
-
-            // A method may not have the same name as its class.
-            var methodNames = new HashSet<string>(StringComparer.Ordinal) { className };
-            var first = true;
-
-            foreach (var request in group.Requests)
-            {
-                if (!first)
-                {
-                    _code.Line();
-                }
-
-                first = false;
-                WriteTest(CSharpNames.Unique(CSharpNames.MethodName(request.Name), methodNames), request);
-            }
-
-            _code.CloseBlock();
-            return _code.ToString();
-        }
-
-        private void WriteTest(string methodName, TestRequest request)
-        {
-            TestCount++;
-
-            _code.Line($"// Postman request \"{CSharpCode.SingleLine(request.Name)}\".");
-            _code.Line("[Fact]");
-            _code.Line($"public async Task {methodName}()");
-            _code.OpenBlock();
-
-            // Postman runs the scripts from the outside in: collection, folders, request.
-            WriteScriptTodo("Pre-request script", "the collection", suite.Scripts.PreRequest);
-            WriteScriptTodo("Pre-request script", "the folder", group.Scripts.PreRequest);
-            WriteScriptTodo("Pre-request script", "the request", request.Scripts.PreRequest);
-
-            _code.Line(
-                $"using var request = new HttpRequestMessage(new HttpMethod({CSharpCode.Literal(request.Method)}), " +
-                $"TestVariables.Resolve({CSharpCode.Literal(request.Url)}));");
-
-            var hasContent = WriteBody(request);
-            WriteHeaders(request, hasContent);
-            WriteAuthTodo(request.Auth);
-
-            _code.Line();
-            _code.Line("using var response = await ApiClient.Http.SendAsync(request);");
-
-            WriteScriptTodo("Test script", "the collection", suite.Scripts.Test);
-            WriteScriptTodo("Test script", "the folder", group.Scripts.Test);
-            WriteScriptTodo("Test script", "the request", request.Scripts.Test);
-
-            _code.CloseBlock();
-        }
-
-        /// <summary>Writes the request body. Returns whether the request has content.</summary>
-        private bool WriteBody(TestRequest request)
-        {
-            var body = request.Body;
-            if (body is null)
-            {
-                return false;
-            }
-
-            switch (body.Kind)
-            {
-                case TestBodyKind.Raw:
-                    _code.Line(
-                        $"request.Content = new StringContent(TestVariables.Resolve({CSharpCode.Literal(body.Content ?? "")}), " +
-                        "System.Text.Encoding.UTF8);");
-
-                    // Postman sets Content-Type from the body language unless a header says otherwise.
-                    var mediaType = MediaTypeFor(body.Language);
-                    if (mediaType is not null && !request.Headers.Any(h => IsHeader(h, "Content-Type")))
-                    {
-                        WriteContentHeader("Content-Type", CSharpCode.Literal(mediaType));
-                    }
-
-                    return true;
-
-                case TestBodyKind.GraphQl:
-                    _code.Line(
-                        $"request.Content = new StringContent(TestVariables.Resolve({CSharpCode.Literal(body.Content ?? "")}), " +
-                        "System.Text.Encoding.UTF8, \"application/json\");");
-                    return true;
-
-                case TestBodyKind.UrlEncoded:
-                    _code.Line("request.Content = new FormUrlEncodedContent(");
-                    _code.Line("[");
-                    foreach (var field in body.Fields)
-                    {
-                        _code.Line(
-                            $"    new KeyValuePair<string, string>(TestVariables.Resolve({CSharpCode.Literal(field.Name)}), " +
-                            $"TestVariables.Resolve({CSharpCode.Literal(field.Value)})),");
-                    }
-
-                    _code.Line("]);");
-                    return true;
-
-                case TestBodyKind.FormData:
-                    _code.Line("var form = new MultipartFormDataContent();");
-                    foreach (var field in body.Fields)
-                    {
-                        _code.Line(
-                            $"form.Add(new StringContent(TestVariables.Resolve({CSharpCode.Literal(field.Value)})), " +
-                            $"TestVariables.Resolve({CSharpCode.Literal(field.Name)}));");
-                    }
-
-                    _code.Line("request.Content = form;");
-                    return true;
-
-                default:
-                    WriteTodo("The request body is of a kind that is not supported (for example a file upload).");
-                    return false;
-            }
-        }
-
-        private void WriteHeaders(TestRequest request, bool hasContent)
-        {
-            foreach (var header in request.Headers)
-            {
-                var name = CSharpCode.Literal(header.Name);
-                var value = $"TestVariables.Resolve({CSharpCode.Literal(header.Value)})";
-
-                if (IsHeader(header, "Content-Length"))
-                {
-                    _code.Line("// Content-Length is skipped: HttpClient sets it from the body.");
-                }
-                else if (!IsContentHeader(header.Name))
-                {
-                    _code.Line($"request.Headers.TryAddWithoutValidation({name}, {value});");
-                }
-                else if (hasContent)
-                {
-                    WriteContentHeader(header.Name, value);
-                }
-                else
-                {
-                    _code.Line($"// {CSharpCode.SingleLine(header.Name)} is skipped: the request has no body.");
-                }
-            }
-        }
-
-        /// <summary>Replaces a content header, such as the Content-Type that StringContent sets by default.</summary>
-        private void WriteContentHeader(string name, string valueExpression)
-        {
-            var literal = CSharpCode.Literal(name);
-            _code.Line($"request.Content.Headers.Remove({literal});");
-            _code.Line($"request.Content.Headers.TryAddWithoutValidation({literal}, {valueExpression});");
-        }
-
-        private void WriteAuthTodo(TestAuth auth)
-        {
-            switch (auth.Kind)
-            {
-                case TestAuthKind.None:
-                    break;
-                case TestAuthKind.Basic:
-                case TestAuthKind.Bearer:
-                case TestAuthKind.ApiKey:
-                    WriteTodo($"{auth.Kind} auth is not converted yet.");
-                    break;
-                case TestAuthKind.OAuth2:
-                    WriteTodo("OAuth 2.0 is not supported. Add the token yourself.");
-                    break;
-                default:
-                    WriteTodo($"Auth of type \"{CSharpCode.SingleLine(auth.SourceType)}\" is not supported.");
-                    break;
-            }
-        }
-
-        private void WriteScriptTodo(string kind, string source, string? script)
-        {
-            if (string.IsNullOrWhiteSpace(script))
-            {
-                return;
-            }
-
-            _code.Line();
-            WriteTodo($"{kind} from {source} is not converted:");
-            foreach (var line in CSharpCode.CommentLines(script.Trim()))
-            {
-                _code.Line(line.Length == 0 ? "//" : $"//   {line}");
-            }
-
-            _code.Line();
-        }
-
-        private void WriteTodo(string text)
-        {
-            TodoCount++;
-            _code.Line($"// TODO: {text}");
-        }
-
-        private static string? MediaTypeFor(string? language) => language?.ToLowerInvariant() switch
-        {
-            "json" => "application/json",
-            "xml" => "application/xml",
-            "html" => "text/html",
-            "javascript" => "application/javascript",
-            "text" => "text/plain",
-            _ => null,
-        };
-
-        private static bool IsHeader(TestHeader header, string name) =>
-            string.Equals(header.Name, name, StringComparison.OrdinalIgnoreCase);
-
-        private static bool IsContentHeader(string name) =>
-            name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase)
-            || ContentHeaderNames.Contains(name, StringComparer.OrdinalIgnoreCase);
-    }
 }

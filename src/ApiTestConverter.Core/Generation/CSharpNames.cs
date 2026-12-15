@@ -12,10 +12,16 @@ public static class CSharpNames
     /// <summary>
     /// Project name in PascalCase, for example "ApiTestConverter Demo - Tickets" becomes "ApiTestConverterDemoTickets".
     /// </summary>
-    public static string ProjectName(string suiteName)
+    public static string ProjectName(string suiteName) => PascalCase(suiteName, "Generated");
+
+    /// <summary>
+    /// Text in PascalCase with only letters and digits, for example "Demo - Local" becomes "DemoLocal".
+    /// Returns <paramref name="fallback"/> if the text has no letters or digits.
+    /// </summary>
+    public static string PascalCase(string text, string fallback)
     {
-        var name = string.Concat(Words(suiteName).Select(Capitalize));
-        return name.Length == 0 ? "Generated" : StartWithLetter(name);
+        var name = string.Concat(Words(text).Select(Capitalize));
+        return name.Length == 0 ? fallback : StartWithLetter(name);
     }
 
     /// <summary>

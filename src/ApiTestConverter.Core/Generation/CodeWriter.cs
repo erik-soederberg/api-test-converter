@@ -2,15 +2,18 @@ using System.Text;
 
 namespace ApiTestConverter.Core.Generation;
 
-/// <summary>Builds source text line by line with indentation of four spaces.</summary>
+/// <summary>Builds source text line by line with indentation of four spaces, and counts TODOs.</summary>
 /// <remarks>
 /// Empty lines are tidied as they are written: never two in a row, never right after "{"
 /// and never right before "}". The generator can then add spacing freely.
 /// </remarks>
-internal sealed class CodeWriter
+internal sealed class CodeWriter(int indent = 0)
 {
     private readonly StringBuilder _text = new();
-    private int _indent;
+    private int _indent = indent;
+
+    /// <summary>Number of TODO comments written.</summary>
+    public int TodoCount { get; private set; }
 
     /// <summary>Writes one line at the current indentation. An empty line gets no indentation.</summary>
     public void Line(string line = "")
@@ -47,6 +50,35 @@ internal sealed class CodeWriter
         Line("}" + suffix);
     }
 
+    /// <summary>Writes a TODO comment for something that was not converted.</summary>
+    public void Todo(string text)
+    {
+        TodoCount++;
+        Line($"// TODO: {CSharpCode.SingleLine(text)}");
+    }
+
+    /// <summary>
+    /// Writes a TODO followed by the original script as comment lines, with an empty line before and after.
+    /// Nothing is written if the script is empty.
+    /// </summary>
+    public void ScriptTodo(string heading, string? script)
+    {
+        if (string.IsNullOrWhiteSpace(script))
+        {
+            return;
+        }
+
+        Line();
+        Todo(heading);
+        foreach (var line in CSharpCode.CommentLines(script.Trim()))
+        {
+            Line(line.Length == 0 ? "//" : $"//   {line}");
+        }
+
+        Line();
+    }
+
+    /// <summary>The text written so far.</summary>
     public override string ToString() => _text.ToString();
 
     private bool EndsWith(string value) =>

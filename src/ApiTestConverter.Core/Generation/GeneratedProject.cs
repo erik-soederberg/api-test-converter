@@ -7,13 +7,19 @@ namespace ApiTestConverter.Core.Generation;
 /// <param name="TestCount">Number of generated test methods.</param>
 /// <param name="TodoCount">Number of TODO comments for parts that were not converted.</param>
 /// <param name="SecretEnvironmentVariables">Environment variables that must be set before the tests run.</param>
+/// <param name="Environments">Names of the environments with settings files. The first one is the default.</param>
+/// <param name="TokenRequestName">
+/// The request the fixture uses to fetch the Bearer token once, or <see langword="null"/> if there is none.
+/// </param>
 public sealed record GeneratedProject(
     string Name,
     IReadOnlyList<GeneratedFile> Files,
     int ClassCount,
     int TestCount,
     int TodoCount,
-    IReadOnlyList<string> SecretEnvironmentVariables);
+    IReadOnlyList<string> SecretEnvironmentVariables,
+    IReadOnlyList<string> Environments,
+    string? TokenRequestName);
 
 /// <summary>One generated file.</summary>
 /// <param name="Path">Path relative to the project folder, with "/" as separator.</param>

@@ -39,7 +39,7 @@ internal static class CommandLine
         writer.WriteLine("Converts a Postman collection into an xUnit project.");
         writer.WriteLine();
         writer.WriteLine("Options:");
-        writer.WriteLine("  -e, --environment <file>  Postman environment whose variables are used");
+        writer.WriteLine("  -e, --environment <file>  Postman environment; repeat for more. The first is the default");
         writer.WriteLine("  -o, --output <folder>     Output folder (default: ./<CollectionName>.Tests)");
         writer.WriteLine("  --force                   Write into the output folder even if it is not empty");
     }

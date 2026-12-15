@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ApiTestConverter.Core.Generation;
 using ApiTestConverter.Core.Model;
 using ApiTestConverter.Core.Sources.Postman;
@@ -15,12 +16,15 @@ public class XunitProjectGeneratorTests
     private static readonly string LocalEnvironment =
         Path.Combine(AppContext.BaseDirectory, "TestData", "environments", "local.postman_environment.json");
 
+    private static readonly string TestEnvironment =
+        Path.Combine(AppContext.BaseDirectory, "TestData", "environments", "test.postman_environment.json");
+
     private readonly XunitProjectGenerator _generator = new();
 
     // ----- The demo collection -----
 
     [Fact]
-    public async Task Demo_project_has_one_class_per_folder()
+    public async Task Demo_project_has_base_structure_and_one_class_per_folder()
     {
         var project = await GenerateDemoAsync();
 
@@ -29,7 +33,11 @@ public class XunitProjectGeneratorTests
         Assert.Equal(
             new[]
             {
-                "ApiTestConverterDemoTickets.Tests.csproj", "Directory.Build.props", "ApiClient.cs", "TestVariables.cs",
+                "ApiTestConverterDemoTickets.Tests.csproj", "Directory.Build.props",
+                "appsettings.json", "appsettings.DemoLocal.json", "appsettings.DemoTest.json",
+                "Infrastructure/ApiSettings.cs", "Infrastructure/ApiVariables.cs", "Infrastructure/ApiAuth.cs",
+                "Infrastructure/AuthHandler.cs", "Infrastructure/ApiClientFixture.cs", "Infrastructure/ApiCollection.cs",
+                "Infrastructure/ApiTestBase.cs",
                 "AuthTests.cs", "HealthTests.cs", "TicketsTests.cs", "CommentsTests.cs", "UsersTests.cs",
             },
             project.Files.Select(f => f.Path));
@@ -65,6 +73,24 @@ public class XunitProjectGeneratorTests
     }
 
     [Fact]
+    public async Task Generated_files_have_lf_line_endings()
+    {
+        var project = await GenerateDemoAsync();
+
+        Assert.DoesNotContain(project.Files, f => f.Content.Contains('\r', StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Test_classes_share_the_client_fixture()
+    {
+        var project = await GenerateDemoAsync();
+        var tickets = Content(project, "TicketsTests.cs");
+
+        Assert.Contains("[Collection(ApiCollection.Name)]", tickets);
+        Assert.Contains("public class TicketsTests(ApiClientFixture fixture) : ApiTestBase(fixture)", tickets);
+    }
+
+    [Fact]
     public async Task Scripts_become_todo_comments_with_the_original_lines()
     {
         var project = await GenerateDemoAsync();
@@ -77,24 +103,6 @@ public class XunitProjectGeneratorTests
     }
 
     [Fact]
-    public async Task Secret_values_are_not_written_to_any_file()
-    {
-        var project = await GenerateDemoAsync();
-
-        Assert.DoesNotContain(project.Files, f => f.Content.Contains("demo-password", StringComparison.Ordinal));
-        Assert.DoesNotContain(project.Files, f => f.Content.Contains("demo-api-key", StringComparison.Ordinal));
-        Assert.Equal(new[] { "APITEST_APIPASSWORD", "APITEST_APIKEY" }, project.SecretEnvironmentVariables);
-    }
-
-    [Fact]
-    public async Task Environment_values_are_written_to_TestVariables()
-    {
-        var project = await GenerateDemoAsync();
-
-        Assert.Contains("[\"baseUrl\"] = \"http://localhost:5080\",", Content(project, "TestVariables.cs"));
-    }
-
-    [Fact]
     public async Task Json_body_gets_its_content_type_on_the_content()
     {
         var project = await GenerateDemoAsync();
@@ -104,7 +112,132 @@ public class XunitProjectGeneratorTests
         Assert.DoesNotContain("request.Headers.TryAddWithoutValidation(\"Content-Type\"", tickets);
     }
 
-    // ----- Edge cases -----
+    // ----- Auth (D8) -----
+
+    [Theory]
+    [InlineData("AuthTests.cs", "ApiAuth.Basic(\"{{apiUser}}\", \"{{apiPassword}}\")")]
+    [InlineData("HealthTests.cs", "ApiAuth.None")]
+    [InlineData("TicketsTests.cs", "ApiAuth.Bearer(\"{{token}}\")")]
+    [InlineData("UsersTests.cs", "ApiAuth.ApiKey(\"X-Api-Key\", \"{{apiKey}}\", ApiKeyLocation.Header)")]
+    public async Task Each_request_gets_the_auth_of_its_level(string file, string expectedAuth)
+    {
+        var project = await GenerateDemoAsync();
+
+        Assert.Contains($"using var response = await SendAsync(request, {expectedAuth});", Content(project, file));
+    }
+
+    [Fact]
+    public void Api_key_in_the_query_string_is_kept()
+    {
+        var auth = Auth(TestAuthKind.ApiKey, ("key", "api_key"), ("value", "{{key}}"), ("in", "query"));
+
+        var content = Content(_generator.Generate(Suite(Request("A") with { Auth = auth })), "FolderTests.cs");
+
+        Assert.Contains("ApiAuth.ApiKey(\"api_key\", \"{{key}}\", ApiKeyLocation.Query)", content);
+    }
+
+    [Fact]
+    public void Credential_written_directly_in_Postman_is_moved_to_a_variable()
+    {
+        var auth = Auth(TestAuthKind.Bearer, ("token", "abc123"));
+        var suite = Suite(Request("A") with { Auth = auth }, Request("B") with { Auth = auth });
+
+        var project = _generator.Generate(suite);
+
+        Assert.DoesNotContain(project.Files, f => f.Content.Contains("abc123", StringComparison.Ordinal));
+        Assert.Equal(2, CountOf("ApiAuth.Bearer(\"{{authToken}}\")", Content(project, "FolderTests.cs")));
+        Assert.Equal("", Variables(project, "appsettings.json").GetProperty("authToken").GetString());
+        Assert.Equal(new[] { "APITEST_AUTHTOKEN" }, project.SecretEnvironmentVariables);
+    }
+
+    [Fact]
+    public void Unsupported_auth_and_body_become_todos()
+    {
+        var request = Request("Upload") with
+        {
+            Body = new TestBody(TestBodyKind.Unsupported, null, null, []),
+            Auth = new TestAuth(TestAuthKind.Unsupported, "digest", new Dictionary<string, string>()),
+        };
+
+        var content = Content(_generator.Generate(Suite(request)), "FolderTests.cs");
+
+        Assert.Contains("// TODO: The request body is of a kind that is not supported", content);
+        Assert.Contains("// TODO: Auth of type \"digest\" is not supported.", content);
+        Assert.Contains("SendAsync(request, ApiAuth.None)", content);
+    }
+
+    // ----- Token in the fixture (D4) -----
+
+    [Fact]
+    public async Task Fixture_fetches_the_bearer_token_once_with_the_token_request()
+    {
+        var project = await GenerateDemoAsync();
+        var fixture = Content(project, "Infrastructure/ApiClientFixture.cs");
+
+        Assert.Equal("Get token", project.TokenRequestName);
+        Assert.Contains("Variables.Resolve(\"{{baseUrl}}/api/auth/token\")", fixture);
+        Assert.Contains("await SendAsync(request, ApiAuth.Basic(\"{{apiUser}}\", \"{{apiPassword}}\"));", fixture);
+        Assert.Contains("await SaveFromJsonAsync(response, \"token\", \"access_token\", \"Get token\");", fixture);
+    }
+
+    [Fact]
+    public void Without_a_token_request_the_fixture_gets_a_todo()
+    {
+        var project = _generator.Generate(Suite(Request("A") with { Auth = Auth(TestAuthKind.Bearer, ("token", "{{token}}")) }));
+        var fixture = Content(project, "Infrastructure/ApiClientFixture.cs");
+
+        Assert.Null(project.TokenRequestName);
+        Assert.Contains("// TODO: No request was found that saves the Bearer token \"token\"", fixture);
+        Assert.Contains("public Task InitializeAsync() => Task.CompletedTask;", fixture);
+    }
+
+    // ----- Settings per environment (D15) -----
+
+    [Fact]
+    public async Task Each_environment_gets_its_own_settings_file()
+    {
+        var project = await GenerateDemoAsync();
+
+        Assert.Equal(new[] { "DemoLocal", "DemoTest" }, project.Environments);
+        Assert.Equal("http://localhost:5080", Variables(project, "appsettings.DemoLocal.json").GetProperty("baseUrl").GetString());
+        Assert.Equal("http://localhost:5081", Variables(project, "appsettings.DemoTest.json").GetProperty("baseUrl").GetString());
+    }
+
+    [Fact]
+    public async Task Base_settings_hold_collection_variables_and_the_default_environment()
+    {
+        var project = await GenerateDemoAsync();
+
+        using var settings = JsonDocument.Parse(Content(project, "appsettings.json"));
+
+        Assert.Equal("DemoLocal", settings.RootElement.GetProperty("Environment").GetString());
+        Assert.Equal(
+            new[] { "token", "createdTicketId", "setupTicketId" },
+            settings.RootElement.GetProperty("Variables").EnumerateObject().Select(p => p.Name));
+    }
+
+    [Fact]
+    public async Task Secret_values_are_not_written_to_any_file()
+    {
+        var project = await GenerateDemoAsync();
+
+        Assert.DoesNotContain(project.Files, f => f.Content.Contains("demo-password", StringComparison.Ordinal));
+        Assert.DoesNotContain(project.Files, f => f.Content.Contains("demo-api-key", StringComparison.Ordinal));
+        Assert.Equal("", Variables(project, "appsettings.DemoLocal.json").GetProperty("apiPassword").GetString());
+        Assert.Equal(new[] { "APITEST_APIPASSWORD", "APITEST_APIKEY" }, project.SecretEnvironmentVariables);
+    }
+
+    [Fact]
+    public void Without_environments_there_is_only_the_base_settings_file()
+    {
+        var project = _generator.Generate(Suite(Request("A")));
+
+        Assert.Empty(project.Environments);
+        Assert.Single(project.Files, f => f.Path.StartsWith("appsettings", StringComparison.Ordinal));
+        Assert.DoesNotContain("\"Environment\"", Content(project, "appsettings.json"));
+    }
+
+    // ----- Names -----
 
     [Fact]
     public void Script_with_unicode_line_separator_stays_in_the_comment()
@@ -130,18 +263,14 @@ public class XunitProjectGeneratorTests
     }
 
     [Fact]
-    public void Unsupported_auth_and_body_become_todos()
+    public void Test_named_like_a_base_class_member_gets_another_name()
     {
-        var request = Request("Upload") with
-        {
-            Body = new TestBody(TestBodyKind.Unsupported, null, null, []),
-            Auth = new TestAuth(TestAuthKind.Unsupported, "digest", new Dictionary<string, string>()),
-        };
+        var project = _generator.Generate(Suite(Request("resolve"), Request("ToString")));
 
-        var content = Content(_generator.Generate(Suite(request)), "FolderTests.cs");
+        var content = Content(project, "FolderTests.cs");
 
-        Assert.Contains("// TODO: The request body is of a kind that is not supported", content);
-        Assert.Contains("// TODO: Auth of type \"digest\" is not supported.", content);
+        Assert.Contains("public async Task Resolve_2()", content);
+        Assert.Contains("public async Task ToString_2()", content);
     }
 
     [Fact]
@@ -156,8 +285,13 @@ public class XunitProjectGeneratorTests
     private async Task<GeneratedProject> GenerateDemoAsync()
     {
         var suite = await new PostmanCollectionReader().ReadFileAsync(DemoCollection);
-        var environment = await new PostmanEnvironmentReader().ReadFileAsync(LocalEnvironment);
-        return _generator.Generate(suite, environment);
+        var environments = new[]
+        {
+            await new PostmanEnvironmentReader().ReadFileAsync(LocalEnvironment),
+            await new PostmanEnvironmentReader().ReadFileAsync(TestEnvironment),
+        };
+
+        return _generator.Generate(suite, environments);
     }
 
     private static TestSuite Suite(params TestRequest[] requests) =>
@@ -166,11 +300,21 @@ public class XunitProjectGeneratorTests
     private static TestRequest Request(string name) =>
         new(name, "GET", "{{baseUrl}}/api", [], null, TestAuth.None, TestScripts.None);
 
+    private static TestAuth Auth(TestAuthKind kind, params (string Key, string Value)[] parameters) =>
+        new(kind, kind.ToString().ToLowerInvariant(), parameters.ToDictionary(p => p.Key, p => p.Value));
+
     private static IEnumerable<GeneratedFile> CSharpFiles(GeneratedProject project) =>
         project.Files.Where(f => f.Path.EndsWith(".cs", StringComparison.Ordinal));
 
     private static string Content(GeneratedProject project, string path) =>
         Assert.Single(project.Files, f => f.Path == path).Content;
+
+    /// <summary>The "Variables" object of a settings file.</summary>
+    private static JsonElement Variables(GeneratedProject project, string path) =>
+        JsonDocument.Parse(Content(project, path)).RootElement.GetProperty("Variables").Clone();
+
+    private static int CountOf(string value, string text) =>
+        (text.Length - text.Replace(value, "", StringComparison.Ordinal).Length) / value.Length;
 
     /// <summary>Syntax only: checks that the code is valid C#, without compiling it.</summary>
     private static SyntaxTree Parse(GeneratedFile file) =>

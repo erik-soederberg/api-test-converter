@@ -22,29 +22,17 @@ internal static class ConvertCommand
         {
             var suite = await new PostmanCollectionReader().ReadFileAsync(options.CollectionPath).ConfigureAwait(false);
 
-            TestEnvironment? environment = null;
-            if (options.EnvironmentPath is not null)
+            var environments = new List<TestEnvironment>();
+            foreach (var path in options.EnvironmentPaths)
             {
-                environment = await new PostmanEnvironmentReader().ReadFileAsync(options.EnvironmentPath).ConfigureAwait(false);
+                environments.Add(await new PostmanEnvironmentReader().ReadFileAsync(path).ConfigureAwait(false));
             }
 
-            var project = new XunitProjectGenerator().Generate(suite, environment);
+            var project = new XunitProjectGenerator().Generate(suite, environments);
             var directory = Path.GetFullPath(options.OutputDirectory ?? project.Name);
 
             await GeneratedProjectWriter.WriteAsync(project, directory, options.Force).ConfigureAwait(false);
-
-            await output.WriteLineAsync($"Created {project.Name} in {directory}").ConfigureAwait(false);
-            await output.WriteLineAsync(
-                $"  {project.ClassCount} test classes, {project.TestCount} tests, {project.TodoCount} TODOs")
-                .ConfigureAwait(false);
-
-            if (project.SecretEnvironmentVariables.Count > 0)
-            {
-                await output.WriteLineAsync(
-                    $"  Set these environment variables before running: {string.Join(", ", project.SecretEnvironmentVariables)}")
-                    .ConfigureAwait(false);
-            }
-
+            await WriteSummaryAsync(output, project, directory).ConfigureAwait(false);
             return CommandLine.Success;
         }
         catch (CollectionFormatException ex)
@@ -64,16 +52,51 @@ internal static class ConvertCommand
             return CommandLine.Failure;
         }
     }
+
+    private static async Task WriteSummaryAsync(TextWriter output, GeneratedProject project, string directory)
+    {
+        var lines = new List<string>
+        {
+            $"Created {project.Name} in {directory}",
+            $"  {project.ClassCount} test classes, {project.TestCount} tests, {project.TodoCount} TODOs",
+        };
+
+        if (project.Environments.Count > 0)
+        {
+            lines.Add(
+                $"  Environments: {string.Join(", ", project.Environments)} " +
+                $"(default {project.Environments[0]}, choose another with APITEST_ENVIRONMENT)");
+        }
+
+        if (project.TokenRequestName is not null)
+        {
+            lines.Add($"  Bearer token: fetched once with \"{project.TokenRequestName}\"");
+        }
+
+        if (project.SecretEnvironmentVariables.Count > 0)
+        {
+            lines.Add($"  Set these environment variables before running: {string.Join(", ", project.SecretEnvironmentVariables)}");
+        }
+
+        foreach (var line in lines)
+        {
+            await output.WriteLineAsync(line).ConfigureAwait(false);
+        }
+    }
 }
 
 /// <summary>Arguments of the convert command.</summary>
-internal sealed record ConvertOptions(string CollectionPath, string? EnvironmentPath, string? OutputDirectory, bool Force)
+internal sealed record ConvertOptions(
+    string CollectionPath,
+    IReadOnlyList<string> EnvironmentPaths,
+    string? OutputDirectory,
+    bool Force)
 {
     /// <summary>Returns the options, or <see langword="null"/> and an error message if the arguments are wrong.</summary>
     public static ConvertOptions? Parse(string[] args, out string error)
     {
         string? collection = null;
-        string? environment = null;
+        var environments = new List<string>();
         string? outputDirectory = null;
         var force = false;
 
@@ -83,11 +106,12 @@ internal sealed record ConvertOptions(string CollectionPath, string? Environment
             switch (arg)
             {
                 case "-e" or "--environment":
-                    if (!TryValue(args, ref i, arg, out environment, out error))
+                    if (!TryValue(args, ref i, arg, out var environment, out error))
                     {
                         return null;
                     }
 
+                    environments.Add(environment);
                     break;
 
                 case "-o" or "--output":
@@ -127,10 +151,15 @@ internal sealed record ConvertOptions(string CollectionPath, string? Environment
         }
 
         error = "";
-        return new ConvertOptions(collection, environment, outputDirectory, force);
+        return new ConvertOptions(collection, environments, outputDirectory, force);
     }
 
-    private static bool TryValue(string[] args, ref int i, string option, out string? value, out string error)
+    private static bool TryValue(
+        string[] args,
+        ref int i,
+        string option,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value,
+        out string error)
     {
         if (i + 1 >= args.Length || args[i + 1].StartsWith('-'))
         {

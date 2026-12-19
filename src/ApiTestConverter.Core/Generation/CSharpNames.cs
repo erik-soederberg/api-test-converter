@@ -104,6 +104,6 @@ public static class CSharpNames
         char.ToUpperInvariant(word[0]) + word[1..];
 
     /// <summary>An identifier cannot start with a digit.</summary>
-    private static string StartWithLetter(string name) =>
+    internal static string StartWithLetter(string name) =>
         char.IsDigit(name[0]) ? "_" + name : name;
 }

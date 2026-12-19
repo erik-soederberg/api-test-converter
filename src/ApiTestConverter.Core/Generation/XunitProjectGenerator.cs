@@ -9,8 +9,8 @@ namespace ApiTestConverter.Core.Generation;
 /// on a base structure with settings per environment, authentication and a shared client fixture.
 /// </summary>
 /// <remarks>
-/// Scripts are not converted yet. They are kept as TODO comments with the original lines,
-/// so nothing from the source is lost and the generated project still builds.
+/// Scripts are converted with the rules. What the rules do not recognize is kept as TODO comments with
+/// the original lines, so nothing from the source is lost and the generated project still builds.
 /// </remarks>
 public sealed class XunitProjectGenerator
 {
@@ -43,10 +43,14 @@ public sealed class XunitProjectGenerator
         // Found first: the token request's test does not need to save the token again.
         var tokenSource = BearerTokenRule.Find(suite);
 
+        var flow = VariableFlow.Analyze(suite, tokenSource);
+        var requestSetup = new RequestSetupCode(suite, flow, auth);
+        var sharedRequests = new SharedRequestsBuilder(projectName, requestSetup, flow);
+
         foreach (var group in suite.Groups)
         {
             var className = CSharpNames.Unique(CSharpNames.ClassName(group.Name), classNames);
-            var builder = new TestClassBuilder(projectName, className, suite, group, auth, tokenSource);
+            var builder = new TestClassBuilder(projectName, className, suite, group, requestSetup, flow, tokenSource);
 
             testClasses.Add(new GeneratedFile($"{className}.cs", builder.Build()));
             testCount += builder.TestCount;
@@ -55,8 +59,9 @@ public sealed class XunitProjectGenerator
             unconvertedCheckCount += builder.UnconvertedCheckCount;
         }
 
-        var initialize = InitializeMethod(suite, tokenSource, auth);
-        todoCount += initialize.TodoCount;
+        var initialize = InitializeMethod(suite, tokenSource, requestSetup);
+        var sharedRequestsFile = sharedRequests.Build();
+        todoCount += initialize.TodoCount + sharedRequests.TodoCount;
 
         var secretKeys = SecretKeys(suite, environments, auth);
         var secretEnvironmentVariables = secretKeys.Select(EnvironmentVariableName).ToList();
@@ -82,7 +87,13 @@ public sealed class XunitProjectGenerator
         files.Add(Infrastructure("AuthHandler", projectName, Template(InfrastructureTemplates.AuthHandler)));
         files.Add(Infrastructure("ApiClientFixture", projectName, Template(InfrastructureTemplates.ApiClientFixture)
             .Replace(InfrastructureTemplates.InitializePlaceholder, initialize.ToString().TrimEnd('\n'), StringComparison.Ordinal)));
+        if (sharedRequestsFile is not null)
+        {
+            files.Add(new GeneratedFile("Infrastructure/ApiClientFixture.SharedRequests.cs", sharedRequestsFile));
+        }
+
         files.Add(Infrastructure("ApiCollection", projectName, Template(InfrastructureTemplates.ApiCollection)));
+        files.Add(Infrastructure("SourceOrderer", projectName, Template(InfrastructureTemplates.SourceOrderer)));
         files.Add(Infrastructure("ApiTestBase", projectName, Template(InfrastructureTemplates.ApiTestBase)));
         files.Add(Infrastructure("ApiResponse", projectName, Template(InfrastructureTemplates.ApiResponse)));
         files.Add(Infrastructure("ResponseAssert", projectName, Template(InfrastructureTemplates.ResponseAssert)));
@@ -99,6 +110,7 @@ public sealed class XunitProjectGenerator
             secretEnvironmentVariables,
             environmentNames,
             tokenSource?.Request.Name,
+            flow.Producers.Select(request => request.Name).ToList(),
             checkCount,
             unconvertedCheckCount);
     }
@@ -190,7 +202,7 @@ public sealed class XunitProjectGenerator
     /// <summary>
     /// The fixture's InitializeAsync: fetches the Bearer token once, if the collection has a request for it.
     /// </summary>
-    private static CodeWriter InitializeMethod(TestSuite suite, TokenSource? tokenSource, AuthCode auth)
+    private static CodeWriter InitializeMethod(TestSuite suite, TokenSource? tokenSource, RequestSetupCode requestSetup)
     {
         var code = new CodeWriter(indent: 1);
 
@@ -213,16 +225,13 @@ public sealed class XunitProjectGenerator
         code.Line($"// with the Postman request \"{CSharpCode.SingleLine(request.Name)}\", which saves it from the response.");
         code.Line("public async Task InitializeAsync()");
         code.OpenBlock();
-        code.ScriptTodo("Pre-request script of the token request is not run:", request.Scripts.PreRequest);
-
-        RequestCode.Write(code, request, "Variables.Resolve");
-        var authExpression = auth.Expression(request.Auth, code);
+        var authExpression = requestSetup.Write(code, request, inFixture: true);
 
         code.Line();
         code.Line($"using ApiResponse response = await SendAsync(request, {authExpression});");
         code.Line(
             $"SaveFromJson(response, {CSharpCode.Literal(tokenSource.Variable)}, " +
-            $"{CSharpCode.Literal(tokenSource.JsonPath)}, {CSharpCode.Literal(request.Name)});");
+            $"{CSharpCode.Literal(request.Name)}{CheckCode.Path(tokenSource.JsonPath)});");
         code.CloseBlock();
         return code;
     }

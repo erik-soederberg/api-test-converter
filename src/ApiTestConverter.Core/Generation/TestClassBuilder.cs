@@ -9,7 +9,8 @@ internal sealed class TestClassBuilder(
     string className,
     TestSuite suite,
     TestGroup group,
-    AuthCode auth,
+    RequestSetupCode requestSetup,
+    VariableFlow flow,
     TokenSource? tokenSource)
 {
     /// <summary>
@@ -64,21 +65,25 @@ internal sealed class TestClassBuilder(
         _code.Line($"public async Task {methodName}()");
         _code.OpenBlock();
 
-        // Postman runs the scripts from the outside in: collection, folders, request.
-        _code.ScriptTodo("Pre-request script from the collection is not converted:", suite.Scripts.PreRequest);
-        _code.ScriptTodo("Pre-request script from the folder is not converted:", group.Scripts.PreRequest);
-        _code.ScriptTodo("Pre-request script from the request is not converted:", request.Scripts.PreRequest);
+        if (requestSetup.SharedName(request) is { } sharedName)
+        {
+            _code.Line("// Sent once by ApiClientFixture, because other tests need values from the response.");
+            _code.Line($"var response = await Fixture.{sharedName}Async();");
+        }
+        else
+        {
+            var authExpression = requestSetup.Write(_code, request, inFixture: false);
+            _code.Line();
+            _code.Line($"using var response = await SendAsync(request, {authExpression});");
+        }
 
-        RequestCode.Write(_code, request, "Resolve");
-        var authExpression = auth.Expression(request.Auth, _code);
-
-        _code.Line();
-        _code.Line($"using var response = await SendAsync(request, {authExpression});");
-
-        // The token request saves the token, but the fixture already does that.
-        IReadOnlySet<string>? handled = tokenSource is not null && tokenSource.Request == request
-            ? new HashSet<string>(StringComparer.Ordinal) { tokenSource.Variable }
-            : null;
+        // Variables that are saved by the fixture (the token) or by the tests that need them.
+        var handled = new HashSet<string>(flow.SharedBy(request), StringComparer.Ordinal);
+        var token = ReferenceEquals(tokenSource?.Request, request) ? tokenSource!.Variable : null;
+        if (token is not null)
+        {
+            handled.Add(token);
+        }
 
         var scripts = new[]
         {
@@ -98,7 +103,8 @@ internal sealed class TestClassBuilder(
             foreach (var statement in conversion.HandledElsewhere)
             {
                 _code.Line();
-                _code.Line($"// Done once by ApiClientFixture: {CSharpCode.SingleLine(statement)}");
+                var where = statement.Variable == token ? "Done once by ApiClientFixture" : "Done by the tests that need the value";
+                _code.Line($"// {where}: {CSharpCode.SingleLine(statement.Source)}");
             }
 
             var heading = conversion.Checks.Count > 0

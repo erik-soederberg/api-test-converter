@@ -11,6 +11,7 @@ namespace ApiTestConverter.Core.Generation;
 /// <param name="TokenRequestName">
 /// The request the fixture uses to fetch the Bearer token once, or <see langword="null"/> if there is none.
 /// </param>
+/// <param name="SharedRequestNames">Requests that are sent once, because other tests need values from the response.</param>
 /// <param name="CheckCount">Postman checks (pm.test and tests["..."]) that the rules converted.</param>
 /// <param name="UnconvertedCheckCount">Postman checks that were left as TODO.</param>
 public sealed record GeneratedProject(
@@ -22,6 +23,7 @@ public sealed record GeneratedProject(
     IReadOnlyList<string> SecretEnvironmentVariables,
     IReadOnlyList<string> Environments,
     string? TokenRequestName,
+    IReadOnlyList<string> SharedRequestNames,
     int CheckCount,
     int UnconvertedCheckCount);
 

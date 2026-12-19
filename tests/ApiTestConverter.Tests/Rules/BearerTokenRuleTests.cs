@@ -19,7 +19,7 @@ public class BearerTokenRuleTests
         Assert.NotNull(source);
         Assert.Equal("Get token", source.Request.Name);
         Assert.Equal("token", source.Variable);
-        Assert.Equal("access_token", source.JsonPath);
+        Assert.Equal("access_token", source.JsonPath.ToString());
     }
 
     [Theory]
@@ -34,7 +34,7 @@ public class BearerTokenRuleTests
         var source = BearerTokenRule.Find(SuiteWithTokenScript(script));
 
         Assert.NotNull(source);
-        Assert.Equal(expectedPath, source.JsonPath);
+        Assert.Equal(expectedPath, source.JsonPath.ToString());
     }
 
     [Theory]

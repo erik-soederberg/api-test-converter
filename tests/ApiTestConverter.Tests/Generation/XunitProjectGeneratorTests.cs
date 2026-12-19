@@ -36,8 +36,9 @@ public class XunitProjectGeneratorTests
                 "ApiTestConverterDemoTickets.Tests.csproj", "Directory.Build.props",
                 "appsettings.json", "appsettings.DemoLocal.json", "appsettings.DemoTest.json",
                 "Infrastructure/ApiSettings.cs", "Infrastructure/ApiVariables.cs", "Infrastructure/ApiAuth.cs",
-                "Infrastructure/AuthHandler.cs", "Infrastructure/ApiClientFixture.cs", "Infrastructure/ApiCollection.cs",
-                "Infrastructure/ApiTestBase.cs", "Infrastructure/ApiResponse.cs", "Infrastructure/ResponseAssert.cs",
+                "Infrastructure/AuthHandler.cs", "Infrastructure/ApiClientFixture.cs",
+                "Infrastructure/ApiClientFixture.SharedRequests.cs", "Infrastructure/ApiCollection.cs",
+                "Infrastructure/SourceOrderer.cs", "Infrastructure/ApiTestBase.cs", "Infrastructure/ApiResponse.cs", "Infrastructure/ResponseAssert.cs",
                 "Infrastructure/JsonAssert.cs", "Infrastructure/TextAssert.cs",
                 "AuthTests.cs", "HealthTests.cs", "TicketsTests.cs", "CommentsTests.cs", "UsersTests.cs",
             },
@@ -95,11 +96,10 @@ public class XunitProjectGeneratorTests
     public async Task Scripts_become_todo_comments_with_the_original_lines()
     {
         var project = await GenerateDemoAsync();
-        var tickets = Content(project, "TicketsTests.cs");
+        var comments = Content(project, "CommentsTests.cs");
 
-        Assert.Contains("// TODO: Pre-request script from the request is not converted:", tickets);
-        Assert.Contains("//   pm.variables.set(\"ticketTitle\", \"Demo ticket \" + Date.now());", tickets);
-        Assert.Contains("//   pm.collectionVariables.set(\"createdTicketId\", json.id);", tickets);
+        Assert.Contains("// TODO: Pre-request script from the request is not converted:", comments);
+        Assert.Contains("//   pm.sendRequest(", comments);
         Assert.True(project.TodoCount > 0);
     }
 
@@ -120,9 +120,9 @@ public class XunitProjectGeneratorTests
     {
         var project = await GenerateDemoAsync();
 
-        // 29 checks in the demo collection: 23 by rules, 6 left for later (D2, D4, D9, D12).
-        Assert.Equal(23, project.CheckCount);
-        Assert.Equal(6, project.UnconvertedCheckCount);
+        // 29 checks in the demo collection: 25 by rules, 4 left for later (D9, D12 and the comment loop).
+        Assert.Equal(25, project.CheckCount);
+        Assert.Equal(4, project.UnconvertedCheckCount);
     }
 
     [Fact]
@@ -255,7 +255,7 @@ public class XunitProjectGeneratorTests
         Assert.Equal("Get token", project.TokenRequestName);
         Assert.Contains("Variables.Resolve(\"{{baseUrl}}/api/auth/token\")", fixture);
         Assert.Contains("await SendAsync(request, ApiAuth.Basic(\"{{apiUser}}\", \"{{apiPassword}}\"));", fixture);
-        Assert.Contains("SaveFromJson(response, \"token\", \"access_token\", \"Get token\");", fixture);
+        Assert.Contains("SaveFromJson(response, \"token\", \"Get token\", \"access_token\");", fixture);
     }
 
     [Fact]
@@ -267,6 +267,82 @@ public class XunitProjectGeneratorTests
         Assert.Null(project.TokenRequestName);
         Assert.Contains("// TODO: No request was found that saves the Bearer token \"token\"", fixture);
         Assert.Contains("public Task InitializeAsync() => Task.CompletedTask;", fixture);
+    }
+
+    // ----- Variables between requests (D2, D4) -----
+
+    [Fact]
+    public async Task Request_that_others_depend_on_is_sent_once_by_the_fixture()
+    {
+        var project = await GenerateDemoAsync();
+        var shared = Content(project, "Infrastructure/ApiClientFixture.SharedRequests.cs");
+
+        Assert.Equal(new[] { "Create ticket" }, project.SharedRequestNames);
+        Assert.Contains("return _createTicket ??= SendOnceAsync();", shared);
+        Assert.Contains("Variables.Set(\"ticketTitle\", \"Demo ticket \" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());", shared);
+        Assert.DoesNotContain("TODO", shared);
+    }
+
+    [Fact]
+    public async Task Test_of_a_shared_request_checks_the_shared_response()
+    {
+        var project = await GenerateDemoAsync();
+        var tickets = Content(project, "TicketsTests.cs");
+
+        Assert.Contains("var response = await Fixture.CreateTicketAsync();", tickets);
+        Assert.Contains("JsonAssert.EqualsVariable(\"ticketTitle\", response, \"title\")", tickets);
+        Assert.Contains("// Done by the tests that need the value: pm.collectionVariables.set(\"createdTicketId\", json.id);", tickets);
+        Assert.DoesNotContain("HttpMethod(\"POST\")", tickets);
+    }
+
+    [Fact]
+    public async Task Dependent_tests_fetch_the_value_before_their_request()
+    {
+        var project = await GenerateDemoAsync();
+        var tickets = Content(project, "TicketsTests.cs");
+
+        // Close created ticket and Delete created ticket.
+        Assert.Equal(2, CountOf(
+            "Fixture.SaveFromJson(await Fixture.CreateTicketAsync(), \"createdTicketId\", \"Create ticket\", \"id\");",
+            tickets));
+    }
+
+    [Fact]
+    public void Shared_request_can_need_another_shared_request()
+    {
+        var project = _generator.Generate(Suite(
+            Request("Create user") with { Scripts = Saves("userId") },
+            Request("Create order") with { Url = "{{baseUrl}}/users/{{userId}}/orders", Scripts = Saves("orderId") },
+            Request("Get order") with { Url = "{{baseUrl}}/orders/{{orderId}}" }));
+        var shared = Content(project, "Infrastructure/ApiClientFixture.SharedRequests.cs");
+
+        Assert.Equal(new[] { "Create user", "Create order" }, project.SharedRequestNames);
+        Assert.Contains("SaveFromJson(await CreateUserAsync(), \"userId\", \"Create user\", \"id\");", shared);
+        Assert.DoesNotContain("Fixture.", shared);
+        Assert.Contains("SaveFromJson(await Fixture.CreateOrderAsync(), \"orderId\"", Content(project, "FolderTests.cs"));
+    }
+
+    [Fact]
+    public void Shared_request_names_are_valid_and_do_not_clash_with_the_fixture()
+    {
+        var project = _generator.Generate(Suite(
+            Request("Send") with { Scripts = Saves("a") },
+            Request("1st item") with { Scripts = Saves("b") },
+            Request("Use") with { Url = "{{a}}/{{b}}" }));
+        var shared = Assert.Single(project.Files, f => f.Path == "Infrastructure/ApiClientFixture.SharedRequests.cs");
+
+        Assert.DoesNotContain(Parse(shared).GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.DoesNotContain("Task<ApiResponse> SendAsync()", shared.Content);
+    }
+
+    [Fact]
+    public void Without_dependencies_there_are_no_shared_requests()
+    {
+        var project = _generator.Generate(Suite(Request("A") with { Scripts = Saves("id") }));
+
+        Assert.Empty(project.SharedRequestNames);
+        Assert.DoesNotContain(project.Files, f => f.Path.Contains("SharedRequests", StringComparison.Ordinal));
+        Assert.Contains("// TODO: Test script from the request is not converted:", Content(project, "FolderTests.cs"));
     }
 
     // ----- Settings per environment (D15) -----
@@ -377,6 +453,10 @@ public class XunitProjectGeneratorTests
 
     private static TestRequest Request(string name) =>
         new(name, "GET", "{{baseUrl}}/api", [], null, TestAuth.None, TestScripts.None);
+
+    /// <summary>A test script that saves "id" from the response.</summary>
+    private static TestScripts Saves(string variable) =>
+        new(null, $"pm.collectionVariables.set(\"{variable}\", pm.response.json().id);");
 
     private static TestAuth Auth(TestAuthKind kind, params (string Key, string Value)[] parameters) =>
         new(kind, kind.ToString().ToLowerInvariant(), parameters.ToDictionary(p => p.Key, p => p.Value));

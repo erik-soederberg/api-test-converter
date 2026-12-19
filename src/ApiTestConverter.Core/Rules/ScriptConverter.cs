@@ -27,22 +27,17 @@ public static class ScriptConverter
             return ScriptConversion.Empty;
         }
 
-        Script ast;
-        try
-        {
-            ast = new Parser().ParseScript(script);
-        }
-        catch (ParseErrorException)
+        if (VariableRules.Parse(script) is not { } ast)
         {
             // Not valid JavaScript: keep it all.
             return new ScriptConversion([], script.Trim(), 0, []);
         }
 
-        var aliases = new Aliases();
+        var aliases = new Aliases(VariableRules.ChangedIn(ast));
         var checks = new List<Check>();
         var aliasDeclarations = new List<Statement>();
         var remaining = new List<Statement>();
-        var handled = new List<string>();
+        var handled = new List<HandledStatement>();
         var unconvertedChecks = 0;
 
         foreach (var statement in ast.Body)
@@ -56,9 +51,9 @@ public static class ScriptConverter
             {
                 aliasDeclarations.Add(statement);
             }
-            else if (SavesVariable(statement, handledVariables))
+            else if (VariableRules.SavedBy(statement, aliases) is { } saved && handledVariables?.Contains(saved.Name) == true)
             {
-                handled.Add(Source(script, statement));
+                handled.Add(new HandledStatement(saved.Name, Source(script, statement)));
             }
             else if (CheckOf(statement, aliases) is { } check)
             {
@@ -144,40 +139,6 @@ public static class ScriptConverter
         }
 
         return assertions;
-    }
-
-    /// <summary><c>pm.collectionVariables.set("token", ...)</c> and similar, for one of <paramref name="variables"/>.</summary>
-    private static bool SavesVariable(Statement statement, IReadOnlySet<string>? variables)
-    {
-        if (variables is null or { Count: 0 }
-            || statement is not ExpressionStatement { Expression: CallExpression { Arguments.Count: 2 } call }
-            || JsonLiteral.String(call.Arguments[0]) is not { } variable
-            || !variables.Contains(variable))
-        {
-            return false;
-        }
-
-        return call.Callee switch
-        {
-            MemberExpression
-            {
-                Computed: false,
-                Property: Identifier { Name: "set" },
-                Object: MemberExpression
-                {
-                    Computed: false,
-                    Object: Identifier { Name: "pm" },
-                    Property: Identifier { Name: "collectionVariables" or "environment" or "globals" or "variables" },
-                },
-            } => true,
-            MemberExpression
-            {
-                Computed: false,
-                Object: Identifier { Name: "postman" },
-                Property: Identifier { Name: "setEnvironmentVariable" or "setGlobalVariable" },
-            } => true,
-            _ => false,
-        };
     }
 
     /// <summary>Whether a statement that was not converted is a Postman check, for the statistics.</summary>

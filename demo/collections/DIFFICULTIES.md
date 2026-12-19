@@ -9,9 +9,9 @@ All 29 assertions pass in Postman/Newman against an API that follows the contrac
 | ID | Difficulty (from Kalmar) | Request | Expected conversion |
 |----|--------------------------|---------|---------------------|
 | D1 | Several `pm.test` on one request became several tests, each sending its own request | Get ticket by id; Add comment to new ticket | **Rule:** one test, all checks in `Assert.Multiple` |
-| D2 | Pre-request script that sets a variable | Create ticket | **Rule** for `pm.variables.set`; **AI** if the value is computed |
+| D2 | Pre-request script that sets a variable | Create ticket | **Rule** for `pm.variables.set` with constants and `Date.now()`; **AI** if the value is computed in another way |
 | D3 | Pre-request script that sends its own setup request (`pm.sendRequest`) | Add comment to new ticket | **AI:** setup code on a shared setup connection; must run once per test, not once per check |
-| D4 | Requests that depend on variables saved by earlier requests (run order matters) | Get token → all; Create ticket → Close / Delete | **Rule** for `collectionVariables.set` from the response; open design question: shared fixture state or setup per test |
+| D4 | Requests that depend on variables saved by earlier requests (run order matters) | Get token → all; Create ticket → Close / Delete | **Rule** for `collectionVariables.set` from the response: the fixture sends the earlier request once, the first time a test needs its value, and tests run in Postman order |
 | D5 | Line breaks: response uses `\r\n`, expected text broke when files were exported | Export ticket as text | **Rule:** compare with line breaks normalized |
 | D6 | Very long expected response, hard to read | List all users | **Rule:** formatted constant, compared by content with `JsonAssert` |
 | D7 | Tests pointing at the wrong environment (hard-coded URL) | Health check | **Rule:** replace with `BaseUrl`, flag it in the `analyze` report |

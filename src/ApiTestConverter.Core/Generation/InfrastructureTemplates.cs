@@ -117,6 +117,9 @@ internal static class InfrastructureTemplates
 
             public void Set(string name, string value) => _values[name] = value;
 
+            /// <summary>A copy that does not change when variables are set later.</summary>
+            public ApiVariables Copy() => new(_values);
+
             /// <summary>Replaces {{name}} with the value of the variable. Unknown variables are kept.</summary>
             public string Resolve(string text)
             {
@@ -280,7 +283,7 @@ internal static class InfrastructureTemplates
         /// Things that must happen once per test run, such as fetching the Bearer token, are done in
         /// <see cref="InitializeAsync"/>.
         /// </summary>
-        public sealed class ApiClientFixture : IAsyncLifetime
+        public sealed partial class ApiClientFixture : IAsyncLifetime
         {
             public ApiClientFixture()
             {
@@ -310,17 +313,22 @@ internal static class InfrastructureTemplates
             public async Task<ApiResponse> SendAsync(HttpRequestMessage request, ApiAuth auth)
             {
                 request.Options.Set(ApiAuth.OptionsKey, auth);
+                ApiVariables variables = Variables.Copy();
 
                 var stopwatch = System.Diagnostics.Stopwatch.StartNew();
                 HttpResponseMessage message = await Client.SendAsync(request);
                 string text = await message.Content.ReadAsStringAsync();
                 stopwatch.Stop();
 
-                return new ApiResponse(message, text, stopwatch.Elapsed);
+                return new ApiResponse(message, text, stopwatch.Elapsed, variables);
             }
 
             /// <summary>Reads a value from a JSON response and saves it as a variable.</summary>
-            private void SaveFromJson(ApiResponse response, string variable, string jsonPath, string requestName)
+            /// <param name="response">The response with the value.</param>
+            /// <param name="variable">The variable to set.</param>
+            /// <param name="requestName">Name of the request, for error messages.</param>
+            /// <param name="path">Property names (string) and array indexes (int) of the value.</param>
+            public void SaveFromJson(ApiResponse response, string variable, string requestName, params object[] path)
             {
                 if (!response.Message.IsSuccessStatusCode)
                 {
@@ -328,18 +336,14 @@ internal static class InfrastructureTemplates
                         $"Could not get \"{variable}\": the request \"{requestName}\" returned {response.StatusCode} {response.Message.ReasonPhrase}.");
                 }
 
-                System.Text.Json.JsonElement value = response.Json;
-
-                foreach (string property in jsonPath.Split('.'))
+                try
                 {
-                    if (value.ValueKind != System.Text.Json.JsonValueKind.Object || !value.TryGetProperty(property, out value))
-                    {
-                        throw new InvalidOperationException(
-                            $"Could not get \"{variable}\": the response from \"{requestName}\" has no \"{jsonPath}\".");
-                    }
+                    Variables.Set(variable, JsonAssert.TextAt(response.Json, path));
                 }
-
-                Variables.Set(variable, value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString()! : value.GetRawText());
+                catch (Xunit.Sdk.XunitException ex)
+                {
+                    throw new InvalidOperationException($"Could not get \"{variable}\" from \"{requestName}\": {ex.Message}", ex);
+                }
             }
         }
 
@@ -357,6 +361,29 @@ internal static class InfrastructureTemplates
         public sealed class ApiCollection : ICollectionFixture<ApiClientFixture>
         {
             public const string Name = "Api";
+        }
+
+        """;
+
+    public const string SourceOrderer =
+        """
+        using Xunit.Abstractions;
+        using Xunit.Sdk;
+
+        [assembly: TestCaseOrderer("__NAMESPACE__.Infrastructure.SourceOrderer", "__NAMESPACE__")]
+
+        namespace __NAMESPACE__.Infrastructure;
+
+        /// <summary>
+        /// Runs the tests of a class in the order they are written, which is the order of the Postman folder.
+        /// Tests that share data depend on it: a ticket must be closed before it is deleted.
+        /// </summary>
+        public sealed class SourceOrderer : ITestCaseOrderer
+        {
+            /// <remarks>The compiler numbers the methods (MetadataToken) in the order they are written.</remarks>
+            public IEnumerable<TTestCase> OrderTestCases<TTestCase>(IEnumerable<TTestCase> testCases)
+                where TTestCase : ITestCase =>
+                testCases.OrderBy(testCase => testCase.TestMethod.Method.ToRuntimeMethod().MetadataToken);
         }
 
         """;
@@ -403,7 +430,7 @@ internal static class InfrastructureTemplates
         namespace __NAMESPACE__.Infrastructure;
 
         /// <summary>A response that has been read in full, with the time it took.</summary>
-        public sealed class ApiResponse(HttpResponseMessage message, string text, TimeSpan elapsed) : IDisposable
+        public sealed class ApiResponse(HttpResponseMessage message, string text, TimeSpan elapsed, ApiVariables variables) : IDisposable
         {
             private JsonElement? _json;
 
@@ -416,6 +443,9 @@ internal static class InfrastructureTemplates
 
             /// <summary>Time from sending the request until the whole body was read.</summary>
             public TimeSpan Elapsed { get; } = elapsed;
+
+            /// <summary>The variables as they were when the request was sent.</summary>
+            public ApiVariables Variables { get; } = variables;
 
             /// <summary>The body as JSON. Fails with a clear message if the body is not JSON.</summary>
             public JsonElement Json => _json ??= ParseJson();
@@ -517,6 +547,28 @@ internal static class InfrastructureTemplates
                 {
                     Assert.Fail($"{Describe(path)}: expected\n{Format(expected.RootElement)}\nbut was\n{Format(value)}");
                 }
+            }
+
+            /// <summary>
+            /// The value at <paramref name="path"/> equals a variable, as it was when the request was sent.
+            /// Variables are text, so a number is compared by how it is written.
+            /// </summary>
+            public static void EqualsVariable(string variable, ApiResponse response, params object[] path)
+            {
+                string? expected = response.Variables.Get(variable);
+                if (string.IsNullOrEmpty(expected))
+                {
+                    Assert.Fail($"{Describe(path)}: the variable \"{variable}\" to compare with has no value.");
+                }
+
+                Assert.Equal(expected, TextAt(response.Json, path));
+            }
+
+            /// <summary>The value at a path as text: a string without quotes, anything else as it is written in the JSON.</summary>
+            public static string TextAt(JsonElement root, params object[] path)
+            {
+                JsonElement value = At(root, path);
+                return value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText();
             }
 
             /// <summary>The value is a string, number, boolean, object, array or null.</summary>

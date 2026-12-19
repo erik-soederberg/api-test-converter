@@ -17,6 +17,7 @@ public sealed class GeneratedProjectWriterTests : IDisposable
         TokenRequestName: null,
         SharedRequestNames: [],
         CheckCount: 0,
+        AiCheckCount: 0,
         UnconvertedCheckCount: 0,
         AiTasks: []);
 

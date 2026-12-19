@@ -8,6 +8,11 @@
 
   <ItemGroup>
     <PackageReference Include="Acornima" Version="1.9.4" />
+    <PackageReference Include="Anthropic" Version="13.23.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ApiTestConverter.Tests" />
   </ItemGroup>
 
   <!-- Rule files for the AI, sent with every script (see Ai/AiPrompt.cs). -->

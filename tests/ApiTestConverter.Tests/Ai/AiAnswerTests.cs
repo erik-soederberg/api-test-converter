@@ -5,7 +5,7 @@ namespace ApiTestConverter.Tests.Ai;
 
 public class AiAnswerTests
 {
-    private static readonly AiTask Task = new("Get order", "OrdersTests", "Get_order", "", null, "...", ["Sorted", "Has total"]);
+    private static readonly AiTask Task = new("Get order", "OrdersTests", "Get_order", "", null, "...", ["Sorted", "Has total"], 1, 10);
 
     [Fact]
     public void Answer_is_read_from_json()

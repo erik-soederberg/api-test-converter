@@ -1,3 +1,4 @@
+using ApiTestConverter.Core.Ai;
 using ApiTestConverter.Core.Model;
 using ApiTestConverter.Core.Rules;
 
@@ -50,9 +51,11 @@ internal sealed class RequestSetupCode
     /// <param name="code">Where to write.</param>
     /// <param name="request">The request from the model.</param>
     /// <param name="inFixture">Whether the code is a part of ApiClientFixture, or of a test that uses it.</param>
-    public string Write(CodeWriter code, TestRequest request, bool inFixture)
+    /// <param name="aiSetup">The AI's conversion of what the rules leave of the pre-request scripts, if there is one.</param>
+    public string Write(CodeWriter code, TestRequest request, bool inFixture, string? aiSetup = null)
     {
         var fixture = inFixture ? "" : "Fixture.";
+        var keepTodo = string.IsNullOrWhiteSpace(aiSetup);
 
         foreach (var need in _flow.NeedsOf(request))
         {
@@ -62,22 +65,34 @@ internal sealed class RequestSetupCode
         }
 
         // Postman runs the scripts from the outside in: collection, folders, request.
-        WriteScript(code, "collection", _suite.Scripts.PreRequest, fixture);
-        WriteScript(code, "folder", _groups[request].Scripts.PreRequest, fixture);
-        WriteScript(code, "request", request.Scripts.PreRequest, fixture);
+        WriteScript(code, "collection", _suite.Scripts.PreRequest, fixture, keepTodo);
+        WriteScript(code, "folder", _groups[request].Scripts.PreRequest, fixture, keepTodo);
+        WriteScript(code, "request", request.Scripts.PreRequest, fixture, keepTodo);
         code.Line();
+
+        if (!keepTodo)
+        {
+            code.Line(CheckCode.AiComment);
+            code.Code(aiSetup!);
+            code.Line();
+        }
 
         RequestCode.Write(code, request, inFixture ? "Variables.Resolve" : "Resolve");
         return _auth.Expression(request.Auth, code);
     }
 
-    private static void WriteScript(CodeWriter code, string level, string? script, string fixture)
+    private static void WriteScript(CodeWriter code, string level, string? script, string fixture, bool keepTodo)
     {
         var conversion = PreRequestConverter.Convert(script);
 
         foreach (var assignment in conversion.Assignments)
         {
             code.Line($"{fixture}Variables.Set({CSharpCode.Literal(assignment.Variable)}, {Value(assignment.Parts)});");
+        }
+
+        if (!keepTodo)
+        {
+            return;
         }
 
         var heading = conversion.Assignments.Count > 0

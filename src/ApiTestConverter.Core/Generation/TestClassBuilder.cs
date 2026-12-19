@@ -12,7 +12,9 @@ internal sealed class TestClassBuilder(
     TestGroup group,
     RequestSetupCode requestSetup,
     VariableFlow flow,
-    TokenSource? tokenSource)
+    TokenSource? tokenSource,
+    SecretMask secrets,
+    IReadOnlyDictionary<string, AiOutcome> aiOutcomes)
 {
     /// <summary>
     /// Members that a test method may not be named after: members of ApiTestBase and object.
@@ -21,7 +23,7 @@ internal sealed class TestClassBuilder(
     private static readonly string[] ReservedNames =
         ["Fixture", "Resolve", "SendAsync", "Check", "Equals", "GetHashCode", "GetType", "MemberwiseClone", "ToString", "Finalize"];
 
-    private readonly CodeWriter _code = new();
+    private readonly CodeWriter _code = new(secrets: secrets);
     private readonly List<AiTask> _aiTasks = [];
 
     public int TestCount { get; private set; }
@@ -30,6 +32,9 @@ internal sealed class TestClassBuilder(
 
     /// <summary>Number of Postman checks that the rules converted.</summary>
     public int CheckCount { get; private set; }
+
+    /// <summary>Number of Postman checks that the AI converted.</summary>
+    public int AiCheckCount { get; private set; }
 
     /// <summary>Number of Postman checks that were left as TODO.</summary>
     public int UnconvertedCheckCount { get; private set; }
@@ -65,6 +70,8 @@ internal sealed class TestClassBuilder(
     {
         TestCount++;
         var start = _code.Position;
+        var firstLine = _code.LineNumber;
+        var ai = aiOutcomes.GetValueOrDefault($"{className}.{methodName}");
 
         _code.Line($"// Postman request \"{CSharpCode.SingleLine(request.Name)}\".");
         _code.Line("[Fact]");
@@ -78,7 +85,7 @@ internal sealed class TestClassBuilder(
         }
         else
         {
-            var authExpression = requestSetup.Write(_code, request, inFixture: false);
+            var authExpression = requestSetup.Write(_code, request, inFixture: false, ai?.Answer?.Setup);
             _code.Line();
             _code.Line($"using var response = await SendAsync(request, {authExpression});");
         }
@@ -100,9 +107,24 @@ internal sealed class TestClassBuilder(
 
         var checks = scripts.SelectMany(s => s.Conversion.Checks).ToList();
         CheckCount += checks.Count;
-        UnconvertedCheckCount += scripts.Sum(s => s.Conversion.UnconvertedCheckCount);
 
-        new CheckCode(_code).Write(checks);
+        var aiChecks = ai?.Answer?.Checks ?? [];
+        AiCheckCount += aiChecks.Count;
+        new CheckCode(_code).Write(checks, aiChecks);
+
+        if (ai?.Failure is { } failure)
+        {
+            _code.Line();
+            _code.Todo($"The AI did not convert this test. {secrets.Apply(failure)}");
+        }
+
+        foreach (var item in ai?.Answer?.NotConverted ?? [])
+        {
+            _code.Line();
+            _code.Todo($"The AI did not convert \"{item.Source}\". {secrets.Apply(item.Reason)}");
+        }
+
+        var aiNames = aiChecks.Select(check => check.Name).ToHashSet(StringComparer.Ordinal);
 
         foreach (var (source, conversion) in scripts)
         {
@@ -110,22 +132,39 @@ internal sealed class TestClassBuilder(
             {
                 _code.Line();
                 var where = statement.Variable == token ? "Done once by ApiClientFixture" : "Done by the tests that need the value";
-                _code.Line($"// {where}: {CSharpCode.SingleLine(statement.Source)}");
+                _code.Line($"// {where}: {CSharpCode.SingleLine(secrets.Apply(statement.Source))}");
             }
 
             var heading = conversion.Checks.Count > 0
                 ? $"The rest of the test script from {source} is not converted:"
                 : $"Test script from {source} is not converted:";
-            _code.ScriptTodo(heading, conversion.Remaining);
+            var (remaining, remainingChecks) = aiNames.Count == 0
+                ? (conversion.Remaining, conversion.UnconvertedCheckCount)
+                : ScriptConverter.Without(conversion.Remaining, aiNames);
+            UnconvertedCheckCount += remainingChecks;
+            _code.ScriptTodo(heading, remaining);
+        }
+
+        if (ai?.Answer is { Helpers: var helpers } && !string.IsNullOrWhiteSpace(helpers))
+        {
+            _code.Line();
+            _code.Line(CheckCode.AiComment);
+            _code.Code(helpers);
         }
 
         _code.CloseBlock();
 
-        AddAiTask(request, methodName, _code.TextFrom(start), scripts.Select(s => s.Conversion.Remaining).ToList());
+        AddAiTask(
+            request,
+            methodName,
+            _code.TextFrom(start),
+            scripts.Select(s => s.Conversion.Remaining).ToList(),
+            firstLine,
+            _code.LineNumber - 1);
     }
 
     /// <summary>Adds a task for the AI, if there is something in the scripts that it can convert.</summary>
-    private void AddAiTask(TestRequest request, string methodName, string testCode, IReadOnlyList<string?> testScripts)
+    private void AddAiTask(TestRequest request, string methodName, string testCode, IReadOnlyList<string?> testScripts, int firstLine, int lastLine)
     {
         // Read one by one: two scripts that both declare "json" are not valid JavaScript together.
         var checkNames = testScripts.SelectMany(ScriptConverter.CheckNames).ToList();
@@ -146,7 +185,7 @@ internal sealed class TestClassBuilder(
 
         if (preRequestScript is not null || testScript is not null)
         {
-            _aiTasks.Add(new AiTask(request.Name, className, methodName, testCode, preRequestScript, testScript, checkNames));
+            _aiTasks.Add(new AiTask(request.Name, className, methodName, testCode, preRequestScript, testScript, checkNames, firstLine, lastLine));
         }
     }
 

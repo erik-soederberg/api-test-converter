@@ -36,7 +36,7 @@ pm.test("Total is the sum of the lines", function () {
 `helpers`:
 
 ```csharp
-private static decimal Total(System.Text.Json.JsonElement lines) =>
+static decimal Total(System.Text.Json.JsonElement lines) =>
     lines.EnumerateArray().Sum(line => JsonAssert.At(line, "price").GetDecimal() * JsonAssert.At(line, "count").GetDecimal());
 ```
 

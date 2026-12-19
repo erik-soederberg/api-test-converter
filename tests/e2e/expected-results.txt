@@ -1,0 +1,13 @@
+Postman checks: 25 converted by rules, 4 left as TODO
+Failed ApiTestConverterDemoTickets.Tests.CommentsTests.Add_comment_to_new_ticket
+Passed ApiTestConverterDemoTickets.Tests.AuthTests.Get_token
+Passed ApiTestConverterDemoTickets.Tests.CommentsTests.List_comments_for_ticket_1
+Passed ApiTestConverterDemoTickets.Tests.HealthTests.Health_check
+Passed ApiTestConverterDemoTickets.Tests.TicketsTests.Close_created_ticket
+Passed ApiTestConverterDemoTickets.Tests.TicketsTests.Create_ticket
+Passed ApiTestConverterDemoTickets.Tests.TicketsTests.Delete_created_ticket
+Passed ApiTestConverterDemoTickets.Tests.TicketsTests.Export_ticket_as_text
+Passed ApiTestConverterDemoTickets.Tests.TicketsTests.Get_ticket_by_id
+Passed ApiTestConverterDemoTickets.Tests.TicketsTests.List_open_tickets
+Passed ApiTestConverterDemoTickets.Tests.UsersTests.Get_user_3
+Passed ApiTestConverterDemoTickets.Tests.UsersTests.List_all_users

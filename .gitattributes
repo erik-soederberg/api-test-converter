@@ -1,1 +1,4 @@
 * text=auto
+
+# Bash does not accept CRLF
+*.sh text eol=lf

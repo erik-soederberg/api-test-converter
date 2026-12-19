@@ -1,3 +1,4 @@
+using ApiTestConverter.Core.Ai;
 using ApiTestConverter.Core.Generation;
 using ApiTestConverter.Core.Model;
 using ApiTestConverter.Core.Sources;
@@ -31,6 +32,16 @@ internal static class ConvertCommand
             var project = new XunitProjectGenerator().Generate(suite, environments);
             var directory = Path.GetFullPath(options.OutputDirectory ?? project.Name);
 
+            if (options.AiSource is not null)
+            {
+                await output.WriteLineAsync($"Asking {options.Model} about {project.AiTasks.Count} requests and building the project...").ConfigureAwait(false);
+                IAiService service = options.AiSource == ConvertOptions.ClaudeCode ? new ClaudeCodeService(options.Model) : new ClaudeService(options.Model);
+                var converter = new AiConverter(service, new DotnetRunner());
+                var result = await converter.ConvertAsync(suite, environments, directory, options.Force, options.RunTests).ConfigureAwait(false);
+                await WriteSummaryAsync(output, result.Project, directory).ConfigureAwait(false);
+                return await WriteAiSummaryAsync(output, error, result).ConfigureAwait(false);
+            }
+
             await GeneratedProjectWriter.WriteAsync(project, directory, options.Force).ConfigureAwait(false);
             await WriteSummaryAsync(output, project, directory).ConfigureAwait(false);
             return CommandLine.Success;
@@ -53,13 +64,45 @@ internal static class ConvertCommand
         }
     }
 
+    /// <summary>Writes how the AI part went. The exit code is Failure if the AI could not be used or the project does not build.</summary>
+    private static async Task<int> WriteAiSummaryAsync(TextWriter output, TextWriter error, AiResult result)
+    {
+        if (result.Models.Count > 0)
+        {
+            var usage = result.Usage;
+            await output.WriteLineAsync(
+                $"  AI: {result.TaskCount} requests, {string.Join(", ", result.Models)}, " +
+                $"{usage.Input} input tokens ({usage.CachedInput} cached), {usage.Output} output tokens").ConfigureAwait(false);
+            await output.WriteLineAsync("  " + result.TestRun switch
+            {
+                TestRunStatus.Done => "The tests were run. AI code that failed twice is left as TODO.",
+                TestRunStatus.NotPossible => "The tests could not be run: every test failed. Check that the API is running and the environment variables are set.",
+                _ => "The AI code builds but has not been run. Add --run, or run dotnet test.",
+            }).ConfigureAwait(false);
+        }
+
+        if (result.ServiceError is not null)
+        {
+            await error.WriteLineAsync($"{result.ServiceError} What the AI did not answer is left as TODO.").ConfigureAwait(false);
+        }
+
+        if (!result.Builds)
+        {
+            await error.WriteLineAsync("The project does not build, also without the AI code. Run dotnet build in the folder to see why.").ConfigureAwait(false);
+        }
+
+        return result.ServiceError is null && result.Builds ? CommandLine.Success : CommandLine.Failure;
+    }
+
     private static async Task WriteSummaryAsync(TextWriter output, GeneratedProject project, string directory)
     {
         var lines = new List<string>
         {
             $"Created {project.Name} in {directory}",
             $"  {project.ClassCount} test classes, {project.TestCount} tests, {project.TodoCount} TODOs",
-            $"  Postman checks: {project.CheckCount} converted by rules, {project.UnconvertedCheckCount} left as TODO",
+            $"  Postman checks: {project.CheckCount} converted by rules, " +
+                (project.AiCheckCount > 0 ? $"{project.AiCheckCount} by AI, " : "") +
+                $"{project.UnconvertedCheckCount} left as TODO",
         };
 
         if (project.Environments.Count > 0)
@@ -97,8 +140,14 @@ internal sealed record ConvertOptions(
     string CollectionPath,
     IReadOnlyList<string> EnvironmentPaths,
     string? OutputDirectory,
-    bool Force)
+    bool Force,
+    string? AiSource,
+    bool RunTests,
+    string Model)
 {
+    public const string ClaudeCode = "claude-code";
+    public const string Api = "api";
+
     /// <summary>Returns the options, or <see langword="null"/> and an error message if the arguments are wrong.</summary>
     public static ConvertOptions? Parse(string[] args, out string error)
     {
@@ -106,6 +155,9 @@ internal sealed record ConvertOptions(
         var environments = new List<string>();
         string? outputDirectory = null;
         var force = false;
+        string? aiSource = null;
+        var runTests = false;
+        string? model = null;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -123,6 +175,28 @@ internal sealed record ConvertOptions(
 
                 case "-o" or "--output":
                     if (!TryValue(args, ref i, arg, out outputDirectory, out error))
+                    {
+                        return null;
+                    }
+
+                    break;
+
+                case "--ai":
+                    if (i + 1 >= args.Length || args[i + 1] is not (ClaudeCode or Api))
+                    {
+                        error = $"The option --ai needs a source: {ClaudeCode} or {Api}.";
+                        return null;
+                    }
+
+                    aiSource = args[++i];
+                    break;
+
+                case "--run":
+                    runTests = true;
+                    break;
+
+                case "--model":
+                    if (!TryValue(args, ref i, arg, out model, out error))
                     {
                         return null;
                     }
@@ -157,8 +231,14 @@ internal sealed record ConvertOptions(
             return null;
         }
 
+        if (aiSource is null && (runTests || model is not null))
+        {
+            error = "--run and --model can only be used with --ai.";
+            return null;
+        }
+
         error = "";
-        return new ConvertOptions(collection, environments, outputDirectory, force);
+        return new ConvertOptions(collection, environments, outputDirectory, force, aiSource, runTests, model ?? ClaudeService.DefaultModel);
     }
 
     private static bool TryValue(

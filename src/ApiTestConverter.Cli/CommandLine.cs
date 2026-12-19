@@ -1,3 +1,5 @@
+using ApiTestConverter.Core.Ai;
+
 namespace ApiTestConverter.Cli;
 
 /// <summary>Picks the command from the first argument.</summary>
@@ -42,5 +44,14 @@ internal static class CommandLine
         writer.WriteLine("  -e, --environment <file>  Postman environment; repeat for more. The first is the default");
         writer.WriteLine("  -o, --output <folder>     Output folder (default: ./<CollectionName>.Tests)");
         writer.WriteLine("  --force                   Write into the output folder even if it is not empty");
+        writer.WriteLine("  --ai <source>             Let Claude convert the scripts that the rules cannot, and build the project:");
+        writer.WriteLine("                              claude-code  Claude Code on this computer, with your subscription");
+        writer.WriteLine("                              api          Anthropic's API, paid per use");
+        writer.WriteLine("  --run                     With --ai: also run the tests. They send real requests to the API");
+        writer.WriteLine("  --model <id>              With --ai: the Claude model (default: " + ClaudeService.DefaultModel + ")");
+        writer.WriteLine();
+        writer.WriteLine("--ai sends scripts and generated tests to Anthropic. Credentials are masked, other test data is not.");
+        writer.WriteLine("With --run, failure messages can contain parts of the API's responses, and they are sent too.");
+        writer.WriteLine("For api, sign in with \"ant auth login\" or set ANTHROPIC_API_KEY.");
     }
 }

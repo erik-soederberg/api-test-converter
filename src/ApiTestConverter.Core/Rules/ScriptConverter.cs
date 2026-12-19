@@ -78,17 +78,40 @@ public static class ScriptConverter
     }
 
     /// <summary>
-    /// Names of all checks in a script, converted or not, also inside an <c>if</c> or a loop.
-    /// A name that is not a constant is left out.
+    /// What is left of a script when the checks in <paramref name="converted"/> are done in another way.
+    /// Declarations are kept only if something else is left that can use them.
     /// </summary>
-    internal static IReadOnlyList<string> CheckNames(string? script)
+    internal static (string? Source, int CheckCount) Without(string? script, IReadOnlySet<string> converted)
     {
         if (VariableRules.Parse(script) is not { } ast)
         {
-            return [];
+            return (string.IsNullOrWhiteSpace(script) ? null : script, 0);
         }
 
-        return VariableRules.SelfAndDescendants(ast)
+        var kept = new List<Statement>();
+        foreach (var statement in ast.Body)
+        {
+            var names = CheckNames(statement);
+            if (names.Count == 0 || !names.All(converted.Contains))
+            {
+                kept.Add(statement);
+            }
+        }
+
+        return kept.All(statement => statement is VariableDeclaration or FunctionDeclaration or EmptyStatement)
+            ? (null, 0)
+            : (string.Join("\n\n", kept.Select(statement => Source(script!, statement))), kept.Count(LooksLikeCheck));
+    }
+
+    /// <summary>
+    /// Names of all checks in a script, converted or not, also inside an <c>if</c> or a loop.
+    /// A name that is not a constant is left out.
+    /// </summary>
+    internal static IReadOnlyList<string> CheckNames(string? script) =>
+        VariableRules.Parse(script) is { } ast ? CheckNames(ast) : [];
+
+    private static List<string> CheckNames(Node ast) =>
+        VariableRules.SelfAndDescendants(ast)
             .OfType<Statement>()
             .Where(LooksLikeCheck)
             .Select(statement => ((ExpressionStatement)statement).Expression switch
@@ -99,7 +122,6 @@ public static class ScriptConverter
             })
             .OfType<string>()
             .ToList();
-    }
 
     /// <summary><c>pm.test("name", function () { ... })</c> or <c>tests["name"] = condition;</c>.</summary>
     private static Check? CheckOf(Statement statement, Aliases aliases)

@@ -1,3 +1,4 @@
+using ApiTestConverter.Core.Ai;
 using ApiTestConverter.Core.Model;
 using ApiTestConverter.Core.Rules;
 
@@ -8,9 +9,9 @@ namespace ApiTestConverter.Core.Generation;
 /// Each one is sent the first time a test asks for it, and at most once, so the generated tests
 /// do not make more calls than Postman and every test can also be run alone.
 /// </summary>
-internal sealed class SharedRequestsBuilder(string ns, RequestSetupCode requestSetup, VariableFlow flow)
+internal sealed class SharedRequestsBuilder(string ns, RequestSetupCode requestSetup, VariableFlow flow, SecretMask secrets)
 {
-    private readonly CodeWriter _code = new();
+    private readonly CodeWriter _code = new(secrets: secrets);
 
     public int TodoCount => _code.TodoCount;
 

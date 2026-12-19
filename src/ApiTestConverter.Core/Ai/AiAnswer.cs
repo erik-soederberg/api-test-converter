@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace ApiTestConverter.Core.Ai;
 
@@ -10,9 +11,9 @@ namespace ApiTestConverter.Core.Ai;
 /// </remarks>
 /// <param name="Setup">Statements before the request is built, or an empty string.</param>
 /// <param name="Checks">The converted Postman checks.</param>
-/// <param name="Helpers">Private static methods that the checks use, or an empty string.</param>
+/// <param name="Helpers">Static local functions that the checks use, or an empty string.</param>
 /// <param name="NotConverted">What the AI could not convert. It stays as TODO.</param>
-public sealed record AiAnswer(
+public sealed partial record AiAnswer(
     string Setup,
     IReadOnlyList<AiCheck> Checks,
     string Helpers,
@@ -109,8 +110,23 @@ public sealed record AiAnswer(
             problems.Add("The pre-request script is missing, both in setup and in notConverted.");
         }
 
+        if (task.PreRequestScript is null && !string.IsNullOrWhiteSpace(Setup))
+        {
+            problems.Add("There is no pre-request script to convert, so setup must be empty.");
+        }
+
+        // The code is built and run on the user's machine, and a script could try to steer the AI.
+        // This stops the obvious cases; it does not replace the review.
+        foreach (var match in new[] { Setup, Helpers }.Concat(Checks.Select(c => c.Body)).SelectMany(code => NotAllowed().Matches(code)).DistinctBy(m => m.Value))
+        {
+            problems.Add($"The code may not use \"{match.Value}\".");
+        }
+
         return problems;
     }
+
+    [GeneratedRegex(@"\b(?:Process|ProcessStartInfo|File|FileInfo|Directory|Environment|Assembly|Activator|Registry)\b(?=\s*[.(])|\bSystem\.(?:IO|Reflection|Runtime)\b|\bDllImport\b|\bunsafe\b|^\s*#\w+", RegexOptions.Multiline)]
+    private static partial Regex NotAllowed();
 }
 
 /// <summary>A converted Postman check.</summary>

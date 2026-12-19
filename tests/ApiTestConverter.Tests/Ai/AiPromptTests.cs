@@ -124,9 +124,7 @@ public partial class AiPromptTests
         Assert.NotEmpty(examples);
         Assert.All(examples, example =>
         {
-            var code = example.StartsWith("private", StringComparison.Ordinal)
-                ? $"class C {{ {example} }}"
-                : $"class C {{ async Task M() {{ {example} }} }}";
+            var code = $"class C {{ async Task M() {{ {example} }} }}";
             Assert.DoesNotContain(CSharpSyntaxTree.ParseText(code).GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         });
     }

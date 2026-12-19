@@ -1,4 +1,5 @@
 using System.Text;
+using ApiTestConverter.Core.Ai;
 
 namespace ApiTestConverter.Core.Generation;
 
@@ -7,7 +8,9 @@ namespace ApiTestConverter.Core.Generation;
 /// Empty lines are tidied as they are written: never two in a row, never right after "{"
 /// and never right before "}". The generator can then add spacing freely.
 /// </remarks>
-internal sealed class CodeWriter(int indent = 0)
+/// <param name="indent">Levels of indentation to start with.</param>
+/// <param name="secrets">Removes secrets from scripts that are kept as comments.</param>
+internal sealed class CodeWriter(int indent = 0, SecretMask? secrets = null)
 {
     private readonly StringBuilder _text = new();
     private int _indent = indent;
@@ -76,12 +79,24 @@ internal sealed class CodeWriter(int indent = 0)
 
         Line();
         Todo(heading);
-        foreach (var line in CSharpCode.CommentLines(script.Trim()))
+        foreach (var line in CSharpCode.CommentLines(secrets?.Apply(script.Trim()) ?? script.Trim()))
         {
             Line(line.Length == 0 ? "//" : $"//   {line}");
         }
 
         Line();
+    }
+
+    /// <summary>Number of the line that is written next, from 1.</summary>
+    public int LineNumber => _text.ToString().Count(c => c == '\n') + 1;
+
+    /// <summary>Writes C# with several lines at the current indentation.</summary>
+    public void Code(string code)
+    {
+        foreach (var line in code.ReplaceLineEndings("\n").Trim('\n').Split('\n'))
+        {
+            Line(line.TrimEnd());
+        }
     }
 
     /// <summary>Number of characters written, to use with <see cref="TextFrom"/>.</summary>

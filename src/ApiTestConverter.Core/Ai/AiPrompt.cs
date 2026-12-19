@@ -27,6 +27,20 @@ public sealed record AiPrompt(string System, string User)
         return new AiPrompt(Instructions.Value, secrets.Apply(user.ToString()));
     }
 
+    /// <summary>The prompt again, with the answer that did not work and what was wrong with it.</summary>
+    public static AiPrompt Retry(AiTask task, SecretMask secrets, string previousAnswer, IEnumerable<string> problems)
+    {
+        ArgumentNullException.ThrowIfNull(secrets);
+
+        var first = For(task, secrets);
+        var user = new StringBuilder(first.User);
+        Section(user, "previous_answer", previousAnswer);
+        Section(user, "problems", string.Join("\n", problems.Select(problem => "- " + problem)));
+        user.Append("The previous answer had the problems above. Give a complete new answer. Change only what the problems require.\n");
+
+        return first with { User = secrets.Apply(user.ToString()) };
+    }
+
     private static void Section(StringBuilder text, string tag, string? content)
     {
         if (!string.IsNullOrWhiteSpace(content))

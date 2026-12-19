@@ -8,6 +8,8 @@ namespace ApiTestConverter.Core.Ai;
 /// <param name="PreRequestScript">What is left of the pre-request scripts, or <see langword="null"/>.</param>
 /// <param name="TestScript">What is left of the test scripts, or <see langword="null"/>.</param>
 /// <param name="CheckNames">Names of the Postman checks in the test script. The answer must account for all of them.</param>
+/// <param name="FirstLine">First line of the test in the class file, to connect build errors to the task.</param>
+/// <param name="LastLine">Last line of the test in the class file.</param>
 public sealed record AiTask(
     string RequestName,
     string ClassName,
@@ -15,4 +17,10 @@ public sealed record AiTask(
     string TestCode,
     string? PreRequestScript,
     string? TestScript,
-    IReadOnlyList<string> CheckNames);
+    IReadOnlyList<string> CheckNames,
+    int FirstLine,
+    int LastLine)
+{
+    /// <summary>Identifies the task, also when the project is generated again with answers.</summary>
+    public string Id => $"{ClassName}.{MethodName}";
+}

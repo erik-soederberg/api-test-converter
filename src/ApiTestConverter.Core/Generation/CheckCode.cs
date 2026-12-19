@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using ApiTestConverter.Core.Ai;
 using ApiTestConverter.Core.Rules;
 
 namespace ApiTestConverter.Core.Generation;
@@ -16,6 +17,9 @@ namespace ApiTestConverter.Core.Generation;
 /// </remarks>
 internal sealed class CheckCode(CodeWriter code)
 {
+    /// <summary>Comment before code from the AI.</summary>
+    public const string AiComment = "// Converted by AI. Review it against the Postman script.";
+
     private const string Response = "response";
 
     private static readonly JsonWriterOptions IndentedJson = new()
@@ -28,9 +32,11 @@ internal sealed class CheckCode(CodeWriter code)
     private readonly List<(string Name, string Json)> _constants = [];
 
     /// <summary>Writes the checks. Nothing is written if there are none.</summary>
-    public void Write(IReadOnlyList<Check> checks)
+    /// <param name="checks">Checks that the rules converted.</param>
+    /// <param name="aiChecks">Checks that the AI converted. They are marked, so a person knows what to review.</param>
+    public void Write(IReadOnlyList<Check> checks, IReadOnlyList<AiCheck> aiChecks)
     {
-        if (checks.Count == 0)
+        if (checks.Count + aiChecks.Count == 0)
         {
             return;
         }
@@ -52,7 +58,7 @@ internal sealed class CheckCode(CodeWriter code)
         for (var i = 0; i < rendered.Count; i++)
         {
             var (name, assertions) = rendered[i];
-            var last = i == rendered.Count - 1;
+            var last = i == rendered.Count - 1 && aiChecks.Count == 0;
             var start = $"Check({CSharpCode.Literal(name)}, () =>";
 
             if (assertions.Count == 1)
@@ -70,6 +76,15 @@ internal sealed class CheckCode(CodeWriter code)
 
                 code.CloseBlock(last ? "));" : "),");
             }
+        }
+
+        for (var i = 0; i < aiChecks.Count; i++)
+        {
+            code.Line(AiComment);
+            code.Line($"Check({CSharpCode.Literal(aiChecks[i].Name)}, () =>");
+            code.OpenBlock();
+            code.Code(aiChecks[i].Body);
+            code.CloseBlock(i == aiChecks.Count - 1 ? "));" : "),");
         }
 
         code.Unindent();

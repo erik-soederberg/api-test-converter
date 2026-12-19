@@ -22,10 +22,16 @@ public sealed class XunitProjectGenerator
     /// <param name="environments">
     /// Environments, each written to its own settings file. The first one is the default.
     /// </param>
-    public GeneratedProject Generate(TestSuite suite, IReadOnlyList<TestEnvironment>? environments = null)
+    /// <param name="aiOutcomes">Answers from the AI, by <see cref="AiTask.Id"/>, when the project is generated again.</param>
+    public GeneratedProject Generate(
+        TestSuite suite,
+        IReadOnlyList<TestEnvironment>? environments = null,
+        IReadOnlyDictionary<string, AiOutcome>? aiOutcomes = null)
     {
         ArgumentNullException.ThrowIfNull(suite);
         environments ??= [];
+        aiOutcomes ??= new Dictionary<string, AiOutcome>();
+        var secrets = SecretMask.For(suite, environments);
 
         var projectName = CSharpNames.ProjectName(suite.Name) + ".Tests";
         var environmentNames = EnvironmentNames(environments);
@@ -40,6 +46,7 @@ public sealed class XunitProjectGenerator
         var todoCount = 0;
         var checkCount = 0;
         var unconvertedCheckCount = 0;
+        var aiCheckCount = 0;
         var aiTasks = new List<AiTask>();
 
         // Found first: the token request's test does not need to save the token again.
@@ -47,22 +54,23 @@ public sealed class XunitProjectGenerator
 
         var flow = VariableFlow.Analyze(suite, tokenSource);
         var requestSetup = new RequestSetupCode(suite, flow, auth);
-        var sharedRequests = new SharedRequestsBuilder(projectName, requestSetup, flow);
+        var sharedRequests = new SharedRequestsBuilder(projectName, requestSetup, flow, secrets);
 
         foreach (var group in suite.Groups)
         {
             var className = CSharpNames.Unique(CSharpNames.ClassName(group.Name), classNames);
-            var builder = new TestClassBuilder(projectName, className, suite, group, requestSetup, flow, tokenSource);
+            var builder = new TestClassBuilder(projectName, className, suite, group, requestSetup, flow, tokenSource, secrets, aiOutcomes);
 
             testClasses.Add(new GeneratedFile($"{className}.cs", builder.Build()));
             testCount += builder.TestCount;
             todoCount += builder.TodoCount;
             checkCount += builder.CheckCount;
             unconvertedCheckCount += builder.UnconvertedCheckCount;
+            aiCheckCount += builder.AiCheckCount;
             aiTasks.AddRange(builder.AiTasks);
         }
 
-        var initialize = InitializeMethod(suite, tokenSource, requestSetup);
+        var initialize = InitializeMethod(suite, tokenSource, requestSetup, secrets);
         var sharedRequestsFile = sharedRequests.Build();
         todoCount += initialize.TodoCount + sharedRequests.TodoCount;
 
@@ -115,6 +123,7 @@ public sealed class XunitProjectGenerator
             tokenSource?.Request.Name,
             flow.Producers.Select(request => request.Name).ToList(),
             checkCount,
+            aiCheckCount,
             unconvertedCheckCount,
             aiTasks);
     }
@@ -206,9 +215,9 @@ public sealed class XunitProjectGenerator
     /// <summary>
     /// The fixture's InitializeAsync: fetches the Bearer token once, if the collection has a request for it.
     /// </summary>
-    private static CodeWriter InitializeMethod(TestSuite suite, TokenSource? tokenSource, RequestSetupCode requestSetup)
+    private static CodeWriter InitializeMethod(TestSuite suite, TokenSource? tokenSource, RequestSetupCode requestSetup, SecretMask secrets)
     {
-        var code = new CodeWriter(indent: 1);
+        var code = new CodeWriter(indent: 1, secrets);
 
         if (tokenSource is null)
         {

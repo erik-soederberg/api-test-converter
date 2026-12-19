@@ -15,6 +15,7 @@ namespace ApiTestConverter.Core.Generation;
 /// </param>
 /// <param name="SharedRequestNames">Requests that are sent once, because other tests need values from the response.</param>
 /// <param name="CheckCount">Postman checks (pm.test and tests["..."]) that the rules converted.</param>
+/// <param name="AiCheckCount">Postman checks that the AI converted.</param>
 /// <param name="UnconvertedCheckCount">Postman checks that were left as TODO.</param>
 /// <param name="AiTasks">Scripts that the AI can try to convert, one task per request.</param>
 public sealed record GeneratedProject(
@@ -28,6 +29,7 @@ public sealed record GeneratedProject(
     string? TokenRequestName,
     IReadOnlyList<string> SharedRequestNames,
     int CheckCount,
+    int AiCheckCount,
     int UnconvertedCheckCount,
     IReadOnlyList<AiTask> AiTasks);
 

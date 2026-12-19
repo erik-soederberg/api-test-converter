@@ -1,3 +1,4 @@
+using ApiTestConverter.Core.Ai;
 using ApiTestConverter.Core.Model;
 using ApiTestConverter.Core.Rules;
 
@@ -21,6 +22,7 @@ internal sealed class TestClassBuilder(
         ["Fixture", "Resolve", "SendAsync", "Check", "Equals", "GetHashCode", "GetType", "MemberwiseClone", "ToString", "Finalize"];
 
     private readonly CodeWriter _code = new();
+    private readonly List<AiTask> _aiTasks = [];
 
     public int TestCount { get; private set; }
 
@@ -31,6 +33,9 @@ internal sealed class TestClassBuilder(
 
     /// <summary>Number of Postman checks that were left as TODO.</summary>
     public int UnconvertedCheckCount { get; private set; }
+
+    /// <summary>What the rules did not convert and the AI can try.</summary>
+    public IReadOnlyList<AiTask> AiTasks => _aiTasks;
 
     public string Build()
     {
@@ -59,6 +64,7 @@ internal sealed class TestClassBuilder(
     private void WriteTest(string methodName, TestRequest request)
     {
         TestCount++;
+        var start = _code.Position;
 
         _code.Line($"// Postman request \"{CSharpCode.SingleLine(request.Name)}\".");
         _code.Line("[Fact]");
@@ -114,5 +120,40 @@ internal sealed class TestClassBuilder(
         }
 
         _code.CloseBlock();
+
+        AddAiTask(request, methodName, _code.TextFrom(start), scripts.Select(s => s.Conversion.Remaining).ToList());
+    }
+
+    /// <summary>Adds a task for the AI, if there is something in the scripts that it can convert.</summary>
+    private void AddAiTask(TestRequest request, string methodName, string testCode, IReadOnlyList<string?> testScripts)
+    {
+        // Read one by one: two scripts that both declare "json" are not valid JavaScript together.
+        var checkNames = testScripts.SelectMany(ScriptConverter.CheckNames).ToList();
+        var testScript = Join(testScripts);
+
+        // A shared request is sent by the fixture, so its pre-request script cannot be placed in the test.
+        var preRequestScript = requestSetup.SharedName(request) is not null
+            ? null
+            : Join(new[] { suite.Scripts, group.Scripts, request.Scripts }.Select(s => PreRequestConverter.Convert(s.PreRequest).Remaining));
+
+        // Code that only controls the run order has no counterpart in xUnit (difficulty D10). It stays as TODO.
+        if (testScript is not null
+            && testScript.Contains("setNextRequest", StringComparison.Ordinal)
+            && checkNames.Count == 0)
+        {
+            testScript = null;
+        }
+
+        if (preRequestScript is not null || testScript is not null)
+        {
+            _aiTasks.Add(new AiTask(request.Name, className, methodName, testCode, preRequestScript, testScript, checkNames));
+        }
+    }
+
+    /// <summary>The scripts of the collection, folder and request as one script, or <see langword="null"/> if all are empty.</summary>
+    private static string? Join(IEnumerable<string?> scripts)
+    {
+        var text = string.Join("\n\n", scripts.Where(script => script is not null));
+        return text.Length == 0 ? null : text;
     }
 }

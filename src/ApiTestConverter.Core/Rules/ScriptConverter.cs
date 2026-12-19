@@ -77,6 +77,30 @@ public static class ScriptConverter
         return new ScriptConversion(checks, remainingSource, unconvertedChecks, handled);
     }
 
+    /// <summary>
+    /// Names of all checks in a script, converted or not, also inside an <c>if</c> or a loop.
+    /// A name that is not a constant is left out.
+    /// </summary>
+    internal static IReadOnlyList<string> CheckNames(string? script)
+    {
+        if (VariableRules.Parse(script) is not { } ast)
+        {
+            return [];
+        }
+
+        return VariableRules.SelfAndDescendants(ast)
+            .OfType<Statement>()
+            .Where(LooksLikeCheck)
+            .Select(statement => ((ExpressionStatement)statement).Expression switch
+            {
+                CallExpression { Arguments.Count: > 0 } test => JsonLiteral.String(test.Arguments[0]),
+                AssignmentExpression { Left: MemberExpression { Computed: true, Property: StringLiteral name } } => name.Value,
+                _ => null,
+            })
+            .OfType<string>()
+            .ToList();
+    }
+
     /// <summary><c>pm.test("name", function () { ... })</c> or <c>tests["name"] = condition;</c>.</summary>
     private static Check? CheckOf(Statement statement, Aliases aliases)
     {

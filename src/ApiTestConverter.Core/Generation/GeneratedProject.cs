@@ -1,3 +1,5 @@
+using ApiTestConverter.Core.Ai;
+
 namespace ApiTestConverter.Core.Generation;
 
 /// <summary>A generated test project, held in memory until it is written to disk.</summary>
@@ -14,6 +16,7 @@ namespace ApiTestConverter.Core.Generation;
 /// <param name="SharedRequestNames">Requests that are sent once, because other tests need values from the response.</param>
 /// <param name="CheckCount">Postman checks (pm.test and tests["..."]) that the rules converted.</param>
 /// <param name="UnconvertedCheckCount">Postman checks that were left as TODO.</param>
+/// <param name="AiTasks">Scripts that the AI can try to convert, one task per request.</param>
 public sealed record GeneratedProject(
     string Name,
     IReadOnlyList<GeneratedFile> Files,
@@ -25,7 +28,8 @@ public sealed record GeneratedProject(
     string? TokenRequestName,
     IReadOnlyList<string> SharedRequestNames,
     int CheckCount,
-    int UnconvertedCheckCount);
+    int UnconvertedCheckCount,
+    IReadOnlyList<AiTask> AiTasks);
 
 /// <summary>One generated file.</summary>
 /// <param name="Path">Path relative to the project folder, with "/" as separator.</param>

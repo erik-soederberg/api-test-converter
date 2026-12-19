@@ -10,4 +10,9 @@
     <PackageReference Include="Acornima" Version="1.9.4" />
   </ItemGroup>
 
+  <!-- Rule files for the AI, sent with every script (see Ai/AiPrompt.cs). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Ai\Instructions\*.md" LogicalName="Ai.Instructions.%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>

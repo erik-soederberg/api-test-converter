@@ -1,4 +1,5 @@
 using System.Text;
+using ApiTestConverter.Core.Ai;
 using ApiTestConverter.Core.Model;
 using ApiTestConverter.Core.Rules;
 
@@ -39,6 +40,7 @@ public sealed class XunitProjectGenerator
         var todoCount = 0;
         var checkCount = 0;
         var unconvertedCheckCount = 0;
+        var aiTasks = new List<AiTask>();
 
         // Found first: the token request's test does not need to save the token again.
         var tokenSource = BearerTokenRule.Find(suite);
@@ -57,6 +59,7 @@ public sealed class XunitProjectGenerator
             todoCount += builder.TodoCount;
             checkCount += builder.CheckCount;
             unconvertedCheckCount += builder.UnconvertedCheckCount;
+            aiTasks.AddRange(builder.AiTasks);
         }
 
         var initialize = InitializeMethod(suite, tokenSource, requestSetup);
@@ -112,7 +115,8 @@ public sealed class XunitProjectGenerator
             tokenSource?.Request.Name,
             flow.Producers.Select(request => request.Name).ToList(),
             checkCount,
-            unconvertedCheckCount);
+            unconvertedCheckCount,
+            aiTasks);
     }
 
     /// <summary>

@@ -17,7 +17,8 @@ public sealed class GeneratedProjectWriterTests : IDisposable
         TokenRequestName: null,
         SharedRequestNames: [],
         CheckCount: 0,
-        UnconvertedCheckCount: 0);
+        UnconvertedCheckCount: 0,
+        AiTasks: []);
 
     public void Dispose()
     {

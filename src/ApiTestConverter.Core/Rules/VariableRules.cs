@@ -100,7 +100,7 @@ internal static class VariableRules
     }
 
     /// <summary>All nodes in source order.</summary>
-    private static IEnumerable<Node> SelfAndDescendants(Node node)
+    public static IEnumerable<Node> SelfAndDescendants(Node node)
     {
         yield return node;
         foreach (var child in node.ChildNodes)

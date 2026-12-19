@@ -84,6 +84,12 @@ internal sealed class CodeWriter(int indent = 0)
         Line();
     }
 
+    /// <summary>Number of characters written, to use with <see cref="TextFrom"/>.</summary>
+    public int Position => _text.Length;
+
+    /// <summary>The text written since <paramref name="position"/>.</summary>
+    public string TextFrom(int position) => _text.ToString(position, _text.Length - position);
+
     /// <summary>The text written so far.</summary>
     public override string ToString() => _text.ToString();
 

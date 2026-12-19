@@ -120,6 +120,31 @@ public class ScriptConverterTests
         Assert.Equal(new JsonEquals(Root, "{\"id\":1,\"full name\":\"Anna\",\"tags\":[\"a\",null],\"score\":-1.5,\"ok\":false}"), assertion);
     }
 
+    // ----- Variables (D2, D4) -----
+
+    [Theory]
+    [InlineData("pm.expect(pm.response.json().id).to.eql(pm.variables.get(\"id\"));")]
+    [InlineData("pm.expect(pm.response.json().id).to.equal(pm.collectionVariables.get('id'));")]
+    [InlineData("pm.expect(pm.response.json().id).to.eql(pm.environment.get(\"id\"));")]
+    [InlineData("pm.expect(pm.response.json().id).to.eql(postman.getGlobalVariable(\"id\"));")]
+    public void Json_value_can_be_compared_with_a_variable(string body)
+    {
+        Assert.Equal(new JsonEqualsVariable(Path("id"), "id"), OnlyAssertion(body));
+    }
+
+    [Fact]
+    public void Comparison_with_a_variable_that_the_script_itself_sets_is_not_converted()
+    {
+        var conversion = ScriptConverter.Convert(
+            """
+            pm.variables.set("id", 7);
+            pm.test("Id", function () { pm.expect(pm.response.json().id).to.eql(pm.variables.get("id")); });
+            """);
+
+        Assert.Empty(conversion.Checks);
+        Assert.Equal(1, conversion.UnconvertedCheckCount);
+    }
+
     // ----- Text (D5, D11) -----
 
     [Theory]
@@ -156,7 +181,6 @@ public class ScriptConverterTests
     // ----- Not converted -----
 
     [Theory]
-    [InlineData("pm.expect(pm.response.json().title).to.eql(pm.variables.get(\"title\"));")]
     [InlineData("pm.expect(pm.response.json().status).to.not.eql(\"Closed\");")]
     [InlineData("pm.expect(_.every(pm.response.json(), function (t) { return t.ok; })).to.be.true;")]
     [InlineData("pm.response.to.have.jsonSchema(schema);")]
@@ -227,7 +251,9 @@ public class ScriptConverterTests
         var conversion = ScriptConverter.Convert(script, new HashSet<string> { "token" });
 
         Assert.Null(conversion.Remaining);
-        Assert.Equal("pm.collectionVariables.set(\"token\", json.access_token);", Assert.Single(conversion.HandledElsewhere));
+        Assert.Equal(
+            new HandledStatement("token", "pm.collectionVariables.set(\"token\", json.access_token);"),
+            Assert.Single(conversion.HandledElsewhere));
     }
 
     [Fact]

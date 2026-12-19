@@ -74,6 +74,12 @@ internal static class ConvertCommand
             lines.Add($"  Bearer token: fetched once with \"{project.TokenRequestName}\"");
         }
 
+        if (project.SharedRequestNames.Count > 0)
+        {
+            var names = string.Join(", ", project.SharedRequestNames.Select(name => $"\"{name}\""));
+            lines.Add($"  Sent once, because other tests need the response: {names}");
+        }
+
         if (project.SecretEnvironmentVariables.Count > 0)
         {
             lines.Add($"  Set these environment variables before running: {string.Join(", ", project.SecretEnvironmentVariables)}");

@@ -51,7 +51,7 @@ internal static class AssertionRules
         if (current is CallExpression { Arguments.Count: 1 } expect && IsMember(expect.Callee, "pm", "expect"))
         {
             return SubjectOf(expect.Arguments[0], aliases) is { } subject
-                ? Matcher(subject, matcher, called, arguments)
+                ? Matcher(subject, matcher, called, arguments, aliases)
                 : null;
         }
 
@@ -68,11 +68,11 @@ internal static class AssertionRules
         {
             case BinaryExpression { Operator: Acornima.Operator.StrictEquality or Acornima.Operator.Equality } equality:
                 // Either side may be the expected value: "code === 200" or "200 === code".
-                return (SubjectOf(equality.Left, aliases) is { } left ? Matcher(left, "eql", true, [equality.Right]) : null)
-                    ?? (SubjectOf(equality.Right, aliases) is { } right ? Matcher(right, "eql", true, [equality.Left]) : null);
+                return (SubjectOf(equality.Left, aliases) is { } left ? Matcher(left, "eql", true, [equality.Right], aliases) : null)
+                    ?? (SubjectOf(equality.Right, aliases) is { } right ? Matcher(right, "eql", true, [equality.Left], aliases) : null);
 
             case BinaryExpression { Operator: Acornima.Operator.LessThan } less:
-                return SubjectOf(less.Left, aliases) is { } subject ? Matcher(subject, "below", true, [less.Right]) : null;
+                return SubjectOf(less.Left, aliases) is { } subject ? Matcher(subject, "below", true, [less.Right], aliases) : null;
 
             // responseBody.has("x") or pm.response.text().includes("x")
             case CallExpression { Callee: MemberExpression { Computed: false, Property: Identifier { Name: "has" or "includes" } } callee, Arguments.Count: 1 } call
@@ -148,13 +148,26 @@ internal static class AssertionRules
     }
 
     /// <summary>Assertions on a subject: <c>pm.expect(subject).to.matcher(argument)</c>.</summary>
-    private static Assertion? Matcher(Subject subject, string matcher, bool called, IReadOnlyList<Expression> arguments)
+    private static Assertion? Matcher(
+        Subject subject,
+        string matcher,
+        bool called,
+        IReadOnlyList<Expression> arguments,
+        Aliases aliases)
     {
         var argument = called && arguments.Count == 1 ? arguments[0] : null;
 
         switch (matcher)
         {
             case "eql" or "equal" or "eqls" or "equals" when argument is not null:
+                // A variable that the same script changes has another value than when the request was sent.
+                if (VariableRules.GetCall(argument) is { } variable)
+                {
+                    return subject is Subject.Json compared && !aliases.ChangedVariables.Contains(variable)
+                        ? new JsonEqualsVariable(compared.Path, variable)
+                        : null;
+                }
+
                 return subject switch
                 {
                     Subject.StatusCode => JsonLiteral.Integer(argument) is { } code ? new StatusEquals(code) : null,
@@ -301,19 +314,27 @@ internal sealed class Aliases
 {
     private readonly Dictionary<string, JsonPath> _paths;
 
-    public Aliases()
-        : this(new Dictionary<string, JsonPath>(StringComparer.Ordinal))
+    /// <param name="changedVariables">Postman variables that the script sets.</param>
+    public Aliases(IReadOnlySet<string>? changedVariables = null)
+        : this(new Dictionary<string, JsonPath>(StringComparer.Ordinal), changedVariables ?? new HashSet<string>())
     {
     }
 
-    private Aliases(Dictionary<string, JsonPath> paths) => _paths = paths;
+    private Aliases(Dictionary<string, JsonPath> paths, IReadOnlySet<string> changedVariables)
+    {
+        _paths = paths;
+        ChangedVariables = changedVariables;
+    }
+
+    /// <summary>Postman variables that the script sets. A check against one of them is not converted.</summary>
+    public IReadOnlySet<string> ChangedVariables { get; }
 
     public bool TryGet(string name, out JsonPath path) => _paths.TryGetValue(name, out path!);
 
     public void Add(string name, JsonPath path) => _paths[name] = path;
 
     /// <summary>A copy, so declarations inside a function do not leak out of it.</summary>
-    public Aliases Copy() => new(new Dictionary<string, JsonPath>(_paths, StringComparer.Ordinal));
+    public Aliases Copy() => new(new Dictionary<string, JsonPath>(_paths, StringComparer.Ordinal), ChangedVariables);
 
     /// <summary>
     /// Registers the variables of <c>const json = pm.response.json();</c>. Returns false, and registers

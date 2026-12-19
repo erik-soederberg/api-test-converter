@@ -84,6 +84,7 @@ internal sealed class CheckCode(CodeWriter code)
         HeaderContains header => $"ResponseAssert.HeaderContains({CSharpCode.Literal(header.Name)}, {CSharpCode.Literal(header.Value)}, {Response})",
         ResponseTimeBelow time => $"ResponseAssert.TimeBelow({time.Milliseconds.ToString(CultureInfo.InvariantCulture)}, {Response})",
         JsonEquals json => $"JsonAssert.Equal({Expected(json.ExpectedJson)}, {Response}.Json{Path(json.Path)})",
+        JsonEqualsVariable variable => $"JsonAssert.EqualsVariable({CSharpCode.Literal(variable.Variable)}, {Response}{Path(variable.Path)})",
         JsonIsType type => $"JsonAssert.IsType({CSharpCode.Literal(type.Type)}, {Response}.Json{Path(type.Path)})",
         JsonHasProperty property => $"JsonAssert.HasProperty({CSharpCode.Literal(property.Property)}, {Response}.Json{Path(property.Path)})",
         JsonLength length => $"JsonAssert.Length({length.Length}, {Response}.Json{Path(length.Path)})",
@@ -106,7 +107,7 @@ internal sealed class CheckCode(CodeWriter code)
     }
 
     /// <summary>The path as extra arguments: <c>, "items", 0, "id"</c>.</summary>
-    private static string Path(JsonPath path) =>
+    public static string Path(JsonPath path) =>
         string.Concat(path.Segments.Select(s =>
             ", " + (s.Index is { } index ? index.ToString(CultureInfo.InvariantCulture) : CSharpCode.Literal(s.Property!))));
 

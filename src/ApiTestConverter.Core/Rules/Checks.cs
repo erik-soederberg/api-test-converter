@@ -10,17 +10,20 @@ namespace ApiTestConverter.Core.Rules;
 /// </param>
 /// <param name="UnconvertedCheckCount">Number of <c>pm.test</c> and <c>tests["..."]</c> that were not converted.</param>
 /// <param name="HandledElsewhere">
-/// Source of statements that the generated project handles in another way, such as saving the Bearer token.
+/// Statements that the generated project handles in another way, such as saving the Bearer token.
 /// </param>
 public sealed record ScriptConversion(
     IReadOnlyList<Check> Checks,
     string? Remaining,
     int UnconvertedCheckCount,
-    IReadOnlyList<string> HandledElsewhere)
+    IReadOnlyList<HandledStatement> HandledElsewhere)
 {
     /// <summary>Nothing to convert.</summary>
     public static ScriptConversion Empty { get; } = new([], null, 0, []);
 }
+
+/// <summary>A statement that saves <paramref name="Variable"/>, which the generated project does somewhere else.</summary>
+public sealed record HandledStatement(string Variable, string Source);
 
 /// <summary>A Postman check (<c>pm.test</c>) with all its assertions. Becomes one entry in <c>Assert.Multiple</c>.</summary>
 /// <param name="Name">The name given to <c>pm.test</c>.</param>
@@ -53,6 +56,12 @@ public sealed record ResponseTimeBelow(double Milliseconds) : Assertion;
 
 /// <summary>The JSON value at <paramref name="Path"/> equals <paramref name="ExpectedJson"/>, compared by content.</summary>
 public sealed record JsonEquals(JsonPath Path, string ExpectedJson) : Assertion;
+
+/// <summary>
+/// The JSON value at <paramref name="Path"/> equals the variable, as it was when the request was sent.
+/// Variables are text, so the values are compared as text.
+/// </summary>
+public sealed record JsonEqualsVariable(JsonPath Path, string Variable) : Assertion;
 
 /// <summary>The JSON value at <paramref name="Path"/> is of a type: string, number, boolean, object, array or null.</summary>
 public sealed record JsonIsType(JsonPath Path, string Type) : Assertion;

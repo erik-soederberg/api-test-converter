@@ -15,6 +15,7 @@ public sealed class GeneratedProjectWriterTests : IDisposable
         SecretEnvironmentVariables: [],
         Environments: [],
         TokenRequestName: null,
+        SharedRequestNames: [],
         CheckCount: 0,
         UnconvertedCheckCount: 0);
 

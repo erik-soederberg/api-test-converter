@@ -1,6 +1,7 @@
 using System.Text;
 using ApiTestConverter.Core.Ai;
 using ApiTestConverter.Core.Model;
+using ApiTestConverter.Core.Reporting;
 using ApiTestConverter.Core.Rules;
 
 namespace ApiTestConverter.Core.Generation;
@@ -44,9 +45,7 @@ public sealed class XunitProjectGenerator
         var classNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // "A.cs" and "a.cs" clash on Windows.
         var testCount = 0;
         var todoCount = 0;
-        var checkCount = 0;
-        var unconvertedCheckCount = 0;
-        var aiCheckCount = 0;
+        var requestReports = new List<RequestReport>();
         var aiTasks = new List<AiTask>();
 
         // Found first: the token request's test does not need to save the token again.
@@ -64,9 +63,7 @@ public sealed class XunitProjectGenerator
             testClasses.Add(new GeneratedFile($"{className}.cs", builder.Build()));
             testCount += builder.TestCount;
             todoCount += builder.TodoCount;
-            checkCount += builder.CheckCount;
-            unconvertedCheckCount += builder.UnconvertedCheckCount;
-            aiCheckCount += builder.AiCheckCount;
+            requestReports.AddRange(builder.Reports);
             aiTasks.AddRange(builder.AiTasks);
         }
 
@@ -112,6 +109,9 @@ public sealed class XunitProjectGenerator
         files.Add(Infrastructure("TextAssert", projectName, Template(InfrastructureTemplates.TextAssert)));
         files.AddRange(testClasses);
 
+        var report = new ConversionReport(secrets.Apply(suite.Name), requestReports, MissingToken(suite, tokenSource));
+        files.Add(new GeneratedFile(ConversionReport.FileName, report.ToMarkdown()));
+
         return new GeneratedProject(
             projectName,
             files,
@@ -122,9 +122,7 @@ public sealed class XunitProjectGenerator
             environmentNames,
             tokenSource?.Request.Name,
             flow.Producers.Select(request => request.Name).ToList(),
-            checkCount,
-            aiCheckCount,
-            unconvertedCheckCount,
+            report,
             aiTasks);
     }
 
@@ -211,6 +209,12 @@ public sealed class XunitProjectGenerator
 
         return comment.ToString();
     }
+
+    /// <summary>The same as the TODO in the fixture, for the report.</summary>
+    private static List<string> MissingToken(TestSuite suite, TokenSource? tokenSource) =>
+        tokenSource is null && BearerTokenRule.BearerVariable(suite) is { } variable
+            ? [$"No request was found that saves the Bearer token \"{variable}\". Set {EnvironmentVariableName(variable)}"]
+            : [];
 
     /// <summary>
     /// The fixture's InitializeAsync: fetches the Bearer token once, if the collection has a request for it.

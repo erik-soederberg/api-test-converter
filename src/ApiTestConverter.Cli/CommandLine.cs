@@ -23,6 +23,9 @@ internal static class CommandLine
                 WriteUsage(output);
                 return Success;
 
+            case "analyze":
+                return await AnalyzeCommand.RunAsync(args[1..], output, error).ConfigureAwait(false);
+
             case "convert":
                 return await ConvertCommand.RunAsync(args[1..], output, error).ConfigureAwait(false);
 
@@ -36,11 +39,10 @@ internal static class CommandLine
     public static void WriteUsage(TextWriter writer)
     {
         writer.WriteLine("Usage:");
-        writer.WriteLine("  apitest-convert convert <collection.json> [options]");
+        writer.WriteLine("  apitest-convert analyze <collection.json>            Shows what the rules can convert. Writes no files");
+        writer.WriteLine("  apitest-convert convert <collection.json> [options]  Converts the collection into an xUnit project");
         writer.WriteLine();
-        writer.WriteLine("Converts a Postman collection into an xUnit project.");
-        writer.WriteLine();
-        writer.WriteLine("Options:");
+        writer.WriteLine("Options for convert:");
         writer.WriteLine("  -e, --environment <file>  Postman environment; repeat for more. The first is the default");
         writer.WriteLine("  -o, --output <folder>     Output folder (default: ./<CollectionName>.Tests)");
         writer.WriteLine("  --force                   Write into the output folder even if it is not empty");

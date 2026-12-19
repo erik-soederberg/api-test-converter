@@ -1,4 +1,5 @@
 using ApiTestConverter.Core.Ai;
+using ApiTestConverter.Core.Reporting;
 
 namespace ApiTestConverter.Core.Generation;
 
@@ -14,9 +15,7 @@ namespace ApiTestConverter.Core.Generation;
 /// The request the fixture uses to fetch the Bearer token once, or <see langword="null"/> if there is none.
 /// </param>
 /// <param name="SharedRequestNames">Requests that are sent once, because other tests need values from the response.</param>
-/// <param name="CheckCount">Postman checks (pm.test and tests["..."]) that the rules converted.</param>
-/// <param name="AiCheckCount">Postman checks that the AI converted.</param>
-/// <param name="UnconvertedCheckCount">Postman checks that were left as TODO.</param>
+/// <param name="Report">What was converted, by what, and what is left. The project has it as a file too.</param>
 /// <param name="AiTasks">Scripts that the AI can try to convert, one task per request.</param>
 public sealed record GeneratedProject(
     string Name,
@@ -28,10 +27,18 @@ public sealed record GeneratedProject(
     IReadOnlyList<string> Environments,
     string? TokenRequestName,
     IReadOnlyList<string> SharedRequestNames,
-    int CheckCount,
-    int AiCheckCount,
-    int UnconvertedCheckCount,
-    IReadOnlyList<AiTask> AiTasks);
+    ConversionReport Report,
+    IReadOnlyList<AiTask> AiTasks)
+{
+    /// <summary>Postman checks (pm.test and tests["..."]) that the rules converted.</summary>
+    public int CheckCount => Report.CountOf(ConvertedBy.Rules);
+
+    /// <summary>Postman checks that the AI converted.</summary>
+    public int AiCheckCount => Report.CountOf(ConvertedBy.Ai);
+
+    /// <summary>Postman checks that were left as TODO.</summary>
+    public int UnconvertedCheckCount => Report.CountOf(ConvertedBy.Nothing);
+}
 
 /// <summary>One generated file.</summary>
 /// <param name="Path">Path relative to the project folder, with "/" as separator.</param>

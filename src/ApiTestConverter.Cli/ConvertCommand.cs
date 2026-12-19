@@ -1,6 +1,7 @@
 using ApiTestConverter.Core.Ai;
 using ApiTestConverter.Core.Generation;
 using ApiTestConverter.Core.Model;
+using ApiTestConverter.Core.Reporting;
 using ApiTestConverter.Core.Sources;
 using ApiTestConverter.Core.Sources.Postman;
 
@@ -99,7 +100,7 @@ internal static class ConvertCommand
         var lines = new List<string>
         {
             $"Created {project.Name} in {directory}",
-            $"  {project.ClassCount} test classes, {project.TestCount} tests, {project.TodoCount} TODOs",
+            $"  {project.ClassCount} test classes, {project.TestCount} tests, {project.TodoCount} TODO comments",
             $"  Postman checks: {project.CheckCount} converted by rules, " +
                 (project.AiCheckCount > 0 ? $"{project.AiCheckCount} by AI, " : "") +
                 $"{project.UnconvertedCheckCount} left as TODO",
@@ -127,6 +128,8 @@ internal static class ConvertCommand
         {
             lines.Add($"  Set these environment variables before running: {string.Join(", ", project.SecretEnvironmentVariables)}");
         }
+
+        lines.Add($"  Report: {Path.Combine(directory, ConversionReport.FileName)}");
 
         foreach (var line in lines)
         {

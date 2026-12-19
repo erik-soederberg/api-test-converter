@@ -142,7 +142,7 @@ public class ScriptConverterTests
             """);
 
         Assert.Empty(conversion.Checks);
-        Assert.Equal(1, conversion.UnconvertedCheckCount);
+        Assert.Single(conversion.UnconvertedChecks);
     }
 
     // ----- Text (D5, D11) -----
@@ -194,7 +194,7 @@ public class ScriptConverterTests
 
         Assert.Empty(conversion.Checks);
         Assert.Equal(script, conversion.Remaining);
-        Assert.Equal(1, conversion.UnconvertedCheckCount);
+        Assert.Single(conversion.UnconvertedChecks);
     }
 
     [Fact]
@@ -264,7 +264,7 @@ public class ScriptConverterTests
         var conversion = ScriptConverter.Convert(script, new HashSet<string> { "token" });
 
         Assert.Equal(script, conversion.Remaining);
-        Assert.Equal(0, conversion.UnconvertedCheckCount);
+        Assert.Empty(conversion.UnconvertedChecks);
     }
 
     [Fact]

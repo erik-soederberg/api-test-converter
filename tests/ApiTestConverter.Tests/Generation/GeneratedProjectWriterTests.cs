@@ -1,4 +1,5 @@
 using ApiTestConverter.Core.Generation;
+using ApiTestConverter.Core.Reporting;
 
 namespace ApiTestConverter.Tests.Generation;
 
@@ -16,9 +17,7 @@ public sealed class GeneratedProjectWriterTests : IDisposable
         Environments: [],
         TokenRequestName: null,
         SharedRequestNames: [],
-        CheckCount: 0,
-        AiCheckCount: 0,
-        UnconvertedCheckCount: 0,
+        Report: new ConversionReport("Demo", [], []),
         AiTasks: []);
 
     public void Dispose()

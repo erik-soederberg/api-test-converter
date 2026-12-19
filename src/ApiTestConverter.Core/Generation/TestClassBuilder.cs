@@ -1,5 +1,6 @@
 using ApiTestConverter.Core.Ai;
 using ApiTestConverter.Core.Model;
+using ApiTestConverter.Core.Reporting;
 using ApiTestConverter.Core.Rules;
 
 namespace ApiTestConverter.Core.Generation;
@@ -25,19 +26,14 @@ internal sealed class TestClassBuilder(
 
     private readonly CodeWriter _code = new(secrets: secrets);
     private readonly List<AiTask> _aiTasks = [];
+    private readonly List<RequestReport> _reports = [];
 
     public int TestCount { get; private set; }
 
     public int TodoCount => _code.TodoCount;
 
-    /// <summary>Number of Postman checks that the rules converted.</summary>
-    public int CheckCount { get; private set; }
-
-    /// <summary>Number of Postman checks that the AI converted.</summary>
-    public int AiCheckCount { get; private set; }
-
-    /// <summary>Number of Postman checks that were left as TODO.</summary>
-    public int UnconvertedCheckCount { get; private set; }
+    /// <summary>What was converted, one per request.</summary>
+    public IReadOnlyList<RequestReport> Reports => _reports;
 
     /// <summary>What the rules did not convert and the AI can try.</summary>
     public IReadOnlyList<AiTask> AiTasks => _aiTasks;
@@ -106,10 +102,8 @@ internal sealed class TestClassBuilder(
         };
 
         var checks = scripts.SelectMany(s => s.Conversion.Checks).ToList();
-        CheckCount += checks.Count;
 
         var aiChecks = ai?.Answer?.Checks ?? [];
-        AiCheckCount += aiChecks.Count;
         new CheckCode(_code).Write(checks, aiChecks);
 
         if (ai?.Failure is { } failure)
@@ -124,7 +118,9 @@ internal sealed class TestClassBuilder(
             _code.Todo($"The AI did not convert \"{item.Source}\". {secrets.Apply(item.Reason)}");
         }
 
-        var aiNames = aiChecks.Select(check => check.Name).ToHashSet(StringComparer.Ordinal);
+        var aiNames = aiChecks.Select(check => check.Name).ToList();
+        var unconverted = new List<UnconvertedCheck>();
+        var leftovers = new List<string?>();
 
         foreach (var (source, conversion) in scripts)
         {
@@ -138,10 +134,11 @@ internal sealed class TestClassBuilder(
             var heading = conversion.Checks.Count > 0
                 ? $"The rest of the test script from {source} is not converted:"
                 : $"Test script from {source} is not converted:";
-            var (remaining, remainingChecks) = aiNames.Count == 0
-                ? (conversion.Remaining, conversion.UnconvertedCheckCount)
+            var (remaining, remainingChecks) = aiChecks.Count == 0
+                ? (conversion.Remaining, conversion.UnconvertedChecks)
                 : ScriptConverter.Without(conversion.Remaining, aiNames);
-            UnconvertedCheckCount += remainingChecks;
+            unconverted.AddRange(remainingChecks);
+            leftovers.Add(remaining);
             _code.ScriptTodo(heading, remaining);
         }
 
@@ -154,6 +151,7 @@ internal sealed class TestClassBuilder(
 
         _code.CloseBlock();
 
+        _reports.Add(new RequestReporter(suite, group, secrets).Report(request, checks, unconverted, leftovers, ai));
         AddAiTask(
             request,
             methodName,

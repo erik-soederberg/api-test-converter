@@ -41,6 +41,7 @@ public class XunitProjectGeneratorTests
                 "Infrastructure/SourceOrderer.cs", "Infrastructure/ApiTestBase.cs", "Infrastructure/ApiResponse.cs", "Infrastructure/ResponseAssert.cs",
                 "Infrastructure/JsonAssert.cs", "Infrastructure/TextAssert.cs",
                 "AuthTests.cs", "HealthTests.cs", "TicketsTests.cs", "CommentsTests.cs", "UsersTests.cs",
+                "conversion-report.md",
             },
             project.Files.Select(f => f.Path));
     }

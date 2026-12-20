@@ -94,6 +94,14 @@ public class XunitProjectGeneratorTests
     }
 
     [Fact]
+    public async Task Client_accepts_any_content_type_unless_the_request_says_otherwise()
+    {
+        var project = await GenerateDemoAsync();
+
+        Assert.Contains("Client.DefaultRequestHeaders.Accept.ParseAdd(\"*/*\");", Content(project, "Infrastructure/ApiClientFixture.cs"));
+    }
+
+    [Fact]
     public async Task Scripts_become_todo_comments_with_the_original_lines()
     {
         var project = await GenerateDemoAsync();

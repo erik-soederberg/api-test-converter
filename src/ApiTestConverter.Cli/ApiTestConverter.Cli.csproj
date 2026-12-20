@@ -6,16 +6,16 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <AssemblyName>apitest-convert</AssemblyName>
+    <AssemblyName>apitest-converter</AssemblyName>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
-  <!-- dotnet pack makes a .NET tool, so it can be installed and run as "apitest-convert". -->
+  <!-- dotnet pack makes a .NET tool, so it can be installed and run as "apitest-converter". -->
   <PropertyGroup>
     <PackAsTool>true</PackAsTool>
-    <ToolCommandName>apitest-convert</ToolCommandName>
+    <ToolCommandName>apitest-converter</ToolCommandName>
     <PackageId>ApiTestConverter</PackageId>
     <Version>0.1.0</Version>
     <Description>Converts Postman collections into an xUnit project in C#.</Description>

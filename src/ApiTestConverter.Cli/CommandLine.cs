@@ -46,9 +46,9 @@ internal static class CommandLine
     public static void WriteUsage(TextWriter writer)
     {
         writer.WriteLine("Usage:");
-        writer.WriteLine("  apitest-convert analyze <collection.json>            Shows what the rules can convert. Writes no files");
-        writer.WriteLine("  apitest-convert convert <collection.json> [options]  Converts the collection into an xUnit project");
-        writer.WriteLine("  apitest-convert --version                            Shows the version");
+        writer.WriteLine("  apitest-converter analyze <collection.json>            Shows what the rules can convert. Writes no files");
+        writer.WriteLine("  apitest-converter convert <collection.json> [options]  Converts the collection into an xUnit project");
+        writer.WriteLine("  apitest-converter --version                            Shows the version");
         writer.WriteLine();
         writer.WriteLine("Options for convert:");
         writer.WriteLine("  -e, --environment <file>  Postman environment; repeat for more. The first is the default");

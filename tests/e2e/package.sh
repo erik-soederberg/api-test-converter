@@ -15,10 +15,10 @@ dotnet pack src/ApiTestConverter.Cli -c Release --nologo -v quiet
 dotnet tool install ApiTestConverter --tool-path "$temp/tools" --source "$root/artifacts/package" --no-http-cache
 
 cd "$temp"
-tools/apitest-convert --version
-tools/apitest-convert analyze "$collection" >report.md
+tools/apitest-converter --version
+tools/apitest-converter analyze "$collection" >report.md
 grep -E '^\| Converted by rules +\| [1-9]' report.md
-tools/apitest-convert convert "$collection" -e "$root/demo/collections/environments/local.postman_environment.json" -o generated
+tools/apitest-converter convert "$collection" -e "$root/demo/collections/environments/local.postman_environment.json" -o generated
 dotnet build generated --nologo -v quiet
 
 echo "OK: the packaged tool works."

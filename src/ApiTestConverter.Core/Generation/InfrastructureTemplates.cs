@@ -397,7 +397,7 @@ internal static class InfrastructureTemplates
         namespace __NAMESPACE__.Infrastructure;
 
         /// <summary>Base class for the generated test classes.</summary>
-        public abstract class ApiTestBase(ApiClientFixture fixture)
+        public abstract partial class ApiTestBase(ApiClientFixture fixture)
         {
             protected ApiClientFixture Fixture { get; } = fixture;
 
@@ -521,6 +521,18 @@ internal static class InfrastructureTemplates
                 {
                     Assert.Fail($"Expected a response in less than {milliseconds} ms but it took {response.Elapsed.TotalMilliseconds:0} ms.");
                 }
+            }
+
+            /// <summary>The response came in less time than the number of milliseconds in a variable.</summary>
+            public static void TimeBelowVariable(string variable, ApiResponse response)
+            {
+                string? limit = response.Variables.Get(variable);
+                if (!double.TryParse(limit, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double milliseconds))
+                {
+                    Assert.Fail($"The variable \"{variable}\" is \"{limit}\" and not a number of milliseconds.");
+                }
+
+                TimeBelow(milliseconds, response);
             }
         }
 

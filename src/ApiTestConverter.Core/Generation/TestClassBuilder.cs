@@ -14,6 +14,7 @@ internal sealed class TestClassBuilder(
     RequestSetupCode requestSetup,
     VariableFlow flow,
     TokenSource? tokenSource,
+    CommonChecksBuilder common,
     SecretMask secrets,
     IReadOnlyDictionary<string, AiOutcome> aiOutcomes)
 {
@@ -22,7 +23,7 @@ internal sealed class TestClassBuilder(
     /// A test with such a name would hide them and give a compiler warning.
     /// </summary>
     private static readonly string[] ReservedNames =
-        ["Fixture", "Resolve", "SendAsync", "Check", "Equals", "GetHashCode", "GetType", "MemberwiseClone", "ToString", "Finalize"];
+        ["Fixture", "Resolve", "SendAsync", "Check", "CommonChecks", "Equals", "GetHashCode", "GetType", "MemberwiseClone", "ToString", "Finalize"];
 
     private readonly CodeWriter _code = new(secrets: secrets);
     private readonly List<(TestRequest Request, AiTask Task)> _aiTasks = [];
@@ -96,7 +97,6 @@ internal sealed class TestClassBuilder(
 
         var scripts = new[]
         {
-            (Source: "the collection", Conversion: ScriptConverter.Convert(suite.Scripts.Test, handled)),
             (Source: "the folder", Conversion: ScriptConverter.Convert(group.Scripts.Test, handled)),
             (Source: "the request", Conversion: ScriptConverter.Convert(request.Scripts.Test, handled)),
         };
@@ -104,19 +104,8 @@ internal sealed class TestClassBuilder(
         var checks = scripts.SelectMany(s => s.Conversion.Checks).ToList();
 
         var aiChecks = ai?.Answer?.Checks ?? [];
-        new CheckCode(_code).Write(checks, aiChecks);
-
-        if (ai?.Failure is { } failure)
-        {
-            _code.Line();
-            _code.Todo($"The AI did not convert this test. {secrets.Apply(failure)}");
-        }
-
-        foreach (var item in ai?.Answer?.NotConverted ?? [])
-        {
-            _code.Line();
-            _code.Todo($"The AI did not convert \"{item.Source}\". {secrets.Apply(item.Reason)}");
-        }
+        new CheckCode(_code).Write(checks, aiChecks, common.HasChecks);
+        WriteAiTodos(_code, ai, secrets);
 
         var aiNames = aiChecks.Select(check => check.Name).ToList();
         var unconverted = new List<UnconvertedCheck>();
@@ -142,16 +131,10 @@ internal sealed class TestClassBuilder(
             _code.ScriptTodo(heading, remaining);
         }
 
-        if (ai?.Answer is { Helpers: var helpers } && !string.IsNullOrWhiteSpace(helpers))
-        {
-            _code.Line();
-            _code.Line(CheckCode.AiComment);
-            _code.Code(helpers);
-        }
-
+        WriteAiHelpers(_code, ai);
         _code.CloseBlock();
 
-        _reports.Add(new RequestReporter(suite, group, secrets).Report(request, checks, unconverted, leftovers, ai));
+        _reports.Add(new RequestReporter(suite, group, secrets).Report(request, checks, unconverted, leftovers, ai, common));
         AddAiTask(
             request,
             methodName,
@@ -159,6 +142,33 @@ internal sealed class TestClassBuilder(
             scripts.Select(s => s.Conversion.Remaining).ToList(),
             firstLine,
             _code.LineNumber - 1);
+    }
+
+    /// <summary>Writes why the AI did not convert something.</summary>
+    public static void WriteAiTodos(CodeWriter code, AiOutcome? ai, SecretMask secrets)
+    {
+        if (ai?.Failure is { } failure)
+        {
+            code.Line();
+            code.Todo($"The AI did not convert this test. {secrets.Apply(failure)}");
+        }
+
+        foreach (var item in ai?.Answer?.NotConverted ?? [])
+        {
+            code.Line();
+            code.Todo($"The AI did not convert \"{item.Source}\". {secrets.Apply(item.Reason)}");
+        }
+    }
+
+    /// <summary>Writes the functions that the checks from the AI use, last in the method.</summary>
+    public static void WriteAiHelpers(CodeWriter code, AiOutcome? ai)
+    {
+        if (ai?.Answer is { Helpers: var helpers } && !string.IsNullOrWhiteSpace(helpers))
+        {
+            code.Line();
+            code.Line(CheckCode.AiComment);
+            code.Code(helpers);
+        }
     }
 
     /// <summary>Adds a task for the AI, if there is something in the scripts that it can convert.</summary>

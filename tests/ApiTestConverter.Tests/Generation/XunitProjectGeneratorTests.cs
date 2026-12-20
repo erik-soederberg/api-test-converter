@@ -443,6 +443,64 @@ public class XunitProjectGeneratorTests
         Assert.Equal("APITEST_API_KEY", XunitProjectGenerator.EnvironmentVariableName("api-key"));
     }
 
+    // ----- Checks for every request -----
+
+    private const string CommonFile = "Infrastructure/ApiTestBase.CommonChecks.cs";
+
+    [Fact]
+    public void Checks_of_the_collection_are_written_once_and_called_by_every_test()
+    {
+        var own = Request("B") with { Scripts = new TestScripts(null, "pm.test(\"Status\", () => pm.response.to.have.status(200));") };
+        var suite = Suite(Request("A"), own) with
+        {
+            Scripts = new TestScripts(null, "const max = Number(pm.variables.get(\"maxTime\"));\npm.test(`Below ${max} ms`, () => pm.expect(pm.response.responseTime).to.be.below(max));"),
+        };
+
+        var project = _generator.Generate(suite);
+        var tests = Content(project, "FolderTests.cs");
+
+        Assert.Contains(
+            "Check(response.Variables.Resolve(\"Below {{maxTime}} ms\"), () => ResponseAssert.TimeBelowVariable(\"maxTime\", response)),",
+            Content(project, CommonFile));
+        Assert.Contains("        Assert.Multiple(CommonChecks(response));", tests);
+        Assert.Contains("        Assert.Multiple([\n            .. CommonChecks(response),\n            Check(\"Status\", () => Assert.Equal(200, response.StatusCode)),\n        ]);", tests);
+        Assert.DoesNotContain("TimeBelow", tests);
+        Assert.Equal(0, project.TodoCount);
+        Assert.All(CSharpFiles(project), file => Assert.DoesNotContain(Parse(file).GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error));
+
+        // Postman runs the check for both requests, so the report counts it twice.
+        Assert.Equal(new[] { "Below {{maxTime}} ms", "Below {{maxTime}} ms", "Status" }, project.Report.Requests.SelectMany(r => r.Checks).Select(c => c.Name));
+    }
+
+    [Fact]
+    public void Name_with_braces_that_is_a_constant_is_not_resolved()
+    {
+        var suite = Suite(Request("A") with { Scripts = new TestScripts(null, "pm.test(\"Has {{id}}\", () => pm.response.to.have.status(200));") });
+
+        Assert.Contains("Check(\"Has {{id}}\", () =>", Content(_generator.Generate(suite), "FolderTests.cs"));
+    }
+
+    [Fact]
+    public async Task Without_a_collection_script_there_are_no_common_checks()
+    {
+        var project = await GenerateDemoAsync();
+
+        Assert.DoesNotContain(project.Files, f => f.Path == CommonFile || f.Content.Contains("CommonChecks", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void What_is_left_of_the_collection_script_is_one_todo()
+    {
+        var suite = Suite(Request("A"), Request("B")) with { Scripts = new TestScripts(null, "log(pm.response.code);") };
+
+        var project = _generator.Generate(suite);
+
+        Assert.Equal(1, project.TodoCount);
+        Assert.Contains("//   log(pm.response.code);", Content(project, CommonFile));
+        Assert.DoesNotContain("CommonChecks", Content(project, "FolderTests.cs"));
+        Assert.Empty(project.AiTasks);
+    }
+
     // ----- Helpers -----
 
     private async Task<GeneratedProject> GenerateDemoAsync()

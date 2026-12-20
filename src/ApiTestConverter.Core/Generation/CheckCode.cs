@@ -34,16 +34,61 @@ internal sealed class CheckCode(CodeWriter code)
     /// <summary>Writes the checks. Nothing is written if there are none.</summary>
     /// <param name="checks">Checks that the rules converted.</param>
     /// <param name="aiChecks">Checks that the AI converted. They are marked, so a person knows what to review.</param>
-    public void Write(IReadOnlyList<Check> checks, IReadOnlyList<AiCheck> aiChecks)
+    /// <param name="withCommon">Whether the checks for every request are included too.</param>
+    public void Write(IReadOnlyList<Check> checks, IReadOnlyList<AiCheck> aiChecks, bool withCommon)
     {
         if (checks.Count + aiChecks.Count == 0)
         {
+            if (withCommon)
+            {
+                code.Line();
+                code.Line($"Assert.Multiple({CommonChecksBuilder.Call});");
+            }
+
             return;
         }
 
-        // Render first: rendering decides which constants are needed before Assert.Multiple.
+        var rendered = RenderWithConstants(checks);
+
+        code.Line(withCommon ? "Assert.Multiple([" : "Assert.Multiple(");
+        code.Indent();
+        if (withCommon)
+        {
+            code.Line($".. {CommonChecksBuilder.Call},");
+        }
+
+        WriteEntries(rendered, aiChecks, afterLast: withCommon ? "," : ");");
+        code.Unindent();
+        if (withCommon)
+        {
+            code.Line("]);");
+        }
+    }
+
+    /// <summary>Writes the checks as a list that is returned from a method.</summary>
+    public void WriteList(IReadOnlyList<Check> checks, IReadOnlyList<AiCheck> aiChecks)
+    {
+        if (checks.Count + aiChecks.Count == 0)
+        {
+            code.Line("return [];");
+            return;
+        }
+
+        var rendered = RenderWithConstants(checks);
+
+        code.Line("return");
+        code.Line("[");
+        code.Indent();
+        WriteEntries(rendered, aiChecks, afterLast: ",");
+        code.Unindent();
+        code.Line("];");
+    }
+
+    /// <summary>The assertions as C#. The constants that they need are written first.</summary>
+    private List<(string Name, List<string> Assertions)> RenderWithConstants(IReadOnlyList<Check> checks)
+    {
         var rendered = checks
-            .Select(check => (check.Name, Assertions: check.Assertions.Select(Render).ToList()))
+            .Select(check => (Name(check), check.Assertions.Select(Render).ToList()))
             .ToList();
 
         code.Line();
@@ -52,18 +97,23 @@ internal sealed class CheckCode(CodeWriter code)
             WriteConstant(name, json);
         }
 
-        code.Line("Assert.Multiple(");
-        code.Indent();
+        return rendered;
+    }
 
+    private static string Name(Check check) =>
+        check.NameHasVariables ? $"{Response}.Variables.Resolve({CSharpCode.Literal(check.Name)})" : CSharpCode.Literal(check.Name);
+
+    private void WriteEntries(List<(string Name, List<string> Assertions)> rendered, IReadOnlyList<AiCheck> aiChecks, string afterLast)
+    {
         for (var i = 0; i < rendered.Count; i++)
         {
             var (name, assertions) = rendered[i];
-            var last = i == rendered.Count - 1 && aiChecks.Count == 0;
-            var start = $"Check({CSharpCode.Literal(name)}, () =>";
+            var after = i == rendered.Count - 1 && aiChecks.Count == 0 ? afterLast : ",";
+            var start = $"Check({name}, () =>";
 
             if (assertions.Count == 1)
             {
-                code.Line($"{start} {assertions[0]}){(last ? ");" : ",")}");
+                code.Line($"{start} {assertions[0]}){after}");
             }
             else
             {
@@ -74,7 +124,7 @@ internal sealed class CheckCode(CodeWriter code)
                     code.Line($"{assertion};");
                 }
 
-                code.CloseBlock(last ? "));" : "),");
+                code.CloseBlock(")" + after);
             }
         }
 
@@ -84,10 +134,8 @@ internal sealed class CheckCode(CodeWriter code)
             code.Line($"Check({CSharpCode.Literal(aiChecks[i].Name)}, () =>");
             code.OpenBlock();
             code.Code(aiChecks[i].Body);
-            code.CloseBlock(i == aiChecks.Count - 1 ? "));" : "),");
+            code.CloseBlock(")" + (i == aiChecks.Count - 1 ? afterLast : ","));
         }
-
-        code.Unindent();
     }
 
     private string Render(Assertion assertion) => assertion switch
@@ -98,6 +146,7 @@ internal sealed class CheckCode(CodeWriter code)
         HeaderEquals header => $"ResponseAssert.HeaderEquals({CSharpCode.Literal(header.Name)}, {CSharpCode.Literal(header.Value)}, {Response})",
         HeaderContains header => $"ResponseAssert.HeaderContains({CSharpCode.Literal(header.Name)}, {CSharpCode.Literal(header.Value)}, {Response})",
         ResponseTimeBelow time => $"ResponseAssert.TimeBelow({time.Milliseconds.ToString(CultureInfo.InvariantCulture)}, {Response})",
+        ResponseTimeBelowVariable time => $"ResponseAssert.TimeBelowVariable({CSharpCode.Literal(time.Variable)}, {Response})",
         JsonEquals json => $"JsonAssert.Equal({Expected(json.ExpectedJson)}, {Response}.Json{Path(json.Path)})",
         JsonEqualsVariable variable => $"JsonAssert.EqualsVariable({CSharpCode.Literal(variable.Variable)}, {Response}{Path(variable.Path)})",
         JsonIsType type => $"JsonAssert.IsType({CSharpCode.Literal(type.Type)}, {Response}.Json{Path(type.Path)})",

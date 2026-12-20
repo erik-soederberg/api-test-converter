@@ -267,6 +267,33 @@ public class ScriptConverterTests
         Assert.Empty(conversion.UnconvertedChecks);
     }
 
+    // ----- Response time with a limit in a variable -----
+
+    [Theory]
+    [InlineData("const max = Number(pm.variables.get(\"maxTime\"));\npm.test(`Faster than ${max} ms`, () => { pm.expect(pm.response.responseTime).to.be.below(max); });")]
+    [InlineData("pm.test(`Faster than ${pm.environment.get(\"maxTime\")} ms`, () => { const max = Number(pm.environment.get(\"maxTime\")); pm.expect(pm.response.responseTime).to.be.below(max); });")]
+    public void Response_time_can_have_its_limit_and_its_name_from_a_variable(string script)
+    {
+        var check = SingleCheck(script);
+
+        Assert.Equal("Faster than {{maxTime}} ms", check.Name);
+        Assert.True(check.NameHasVariables);
+        Assert.Equal(new ResponseTimeBelowVariable("maxTime"), Assert.Single(check.Assertions));
+    }
+
+    [Theory]
+    [InlineData("let max = Number(pm.variables.get(\"maxTime\"));\nmax = 1;\npm.test(\"Fast\", () => { pm.expect(pm.response.responseTime).to.be.below(max); });")]
+    [InlineData("pm.variables.set(\"maxTime\", 1);\npm.test(\"Fast\", () => { pm.expect(pm.response.responseTime).to.be.below(Number(pm.variables.get(\"maxTime\"))); });")]
+    [InlineData("const max = Number(pm.variables.get(\"maxTime\")) * 2;\npm.test(\"Fast\", () => { pm.expect(pm.response.responseTime).to.be.below(max); });")]
+    [InlineData("pm.test(`Fast ${Date.now()}`, () => { pm.expect(pm.response.responseTime).to.be.below(500); });")]
+    public void Limit_or_name_that_is_not_just_a_variable_is_not_converted(string script)
+    {
+        var conversion = ScriptConverter.Convert(script);
+
+        Assert.Empty(conversion.Checks);
+        Assert.Single(conversion.UnconvertedChecks);
+    }
+
     [Fact]
     public void No_script_gives_nothing()
     {

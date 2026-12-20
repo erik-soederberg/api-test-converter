@@ -42,15 +42,21 @@ public partial class AiPromptTests
     }
 
     [Fact]
-    public void Scripts_from_all_levels_are_in_the_task()
+    public void Scripts_of_the_folder_and_the_request_are_one_task_and_that_of_the_collection_its_own()
     {
         const string Declaration = "const json = pm.response.json();\n";
         var request = new TestRequest("A", "GET", "/", [], null, TestAuth.None, new TestScripts(null, Declaration + "if (json.a) { pm.test(\"Inner\", function () { check(json); }); }"));
-        var suite = new TestSuite("Suite", [new TestGroup("Folder", [request], TestScripts.None)], [], new TestScripts(null, Declaration + "pm.test(\"Outer\", function () { check(json); });"));
+        var suite = new TestSuite("Suite", [new TestGroup("Folder", [request], Script("Folder"))], [], Script("Collection"));
 
-        var task = Assert.Single(new XunitProjectGenerator().Generate(suite).AiTasks);
+        var tasks = new XunitProjectGenerator().Generate(suite).AiTasks;
 
-        Assert.Equal(new[] { "Outer", "Inner" }, task.CheckNames);
+        Assert.Equal(2, tasks.Count);
+        Assert.True(tasks[0].RunsInEveryTest);
+        Assert.Equal(new[] { "Collection" }, tasks[0].CheckNames);
+        Assert.Contains("protected Action[] CommonChecks(ApiResponse response)", tasks[0].TestCode);
+        Assert.Equal(new[] { "Folder", "Inner" }, tasks[1].CheckNames);
+
+        static TestScripts Script(string name) => new(null, Declaration + $"pm.test(\"{name}\", function () {{ check(json); }});");
     }
 
     // ----- Prompt -----

@@ -187,7 +187,12 @@ internal static class AssertionRules
                 };
 
             case "below" or "lessThan" or "lt" when argument is not null:
-                return subject is Subject.ResponseTime && JsonLiteral.Number(argument) is { } ms ? new ResponseTimeBelow(ms) : null;
+                return (subject, JsonLiteral.Number(argument), aliases.NumberVariable(argument)) switch
+                {
+                    (Subject.ResponseTime, { } ms, _) => new ResponseTimeBelow(ms),
+                    (Subject.ResponseTime, _, { } limit) => new ResponseTimeBelowVariable(limit),
+                    _ => null,
+                };
 
             case "a" or "an" when argument is not null:
                 return subject is Subject.Json typed && JsonLiteral.String(argument) is { } type && JsonTypes.Contains(type)
@@ -308,21 +313,27 @@ internal static class AssertionRules
 
 /// <summary>
 /// Local variables that hold the parsed response or part of it, such as "json" in
-/// <c>const json = pm.response.json();</c>. A scope can be copied for the body of a <c>pm.test</c>.
+/// <c>const json = pm.response.json();</c>, or a Postman variable as a number, such as "max" in
+/// <c>const max = Number(pm.variables.get("max"));</c>. A scope can be copied for the body of a <c>pm.test</c>.
 /// </summary>
 internal sealed class Aliases
 {
     private readonly Dictionary<string, JsonPath> _paths;
+    private readonly Dictionary<string, string> _numbers;
 
     /// <param name="changedVariables">Postman variables that the script sets.</param>
     public Aliases(IReadOnlySet<string>? changedVariables = null)
-        : this(new Dictionary<string, JsonPath>(StringComparer.Ordinal), changedVariables ?? new HashSet<string>())
+        : this(
+            new Dictionary<string, JsonPath>(StringComparer.Ordinal),
+            new Dictionary<string, string>(StringComparer.Ordinal),
+            changedVariables ?? new HashSet<string>())
     {
     }
 
-    private Aliases(Dictionary<string, JsonPath> paths, IReadOnlySet<string> changedVariables)
+    private Aliases(Dictionary<string, JsonPath> paths, Dictionary<string, string> numbers, IReadOnlySet<string> changedVariables)
     {
         _paths = paths;
+        _numbers = numbers;
         ChangedVariables = changedVariables;
     }
 
@@ -334,17 +345,40 @@ internal sealed class Aliases
     public void Add(string name, JsonPath path) => _paths[name] = path;
 
     /// <summary>A copy, so declarations inside a function do not leak out of it.</summary>
-    public Aliases Copy() => new(new Dictionary<string, JsonPath>(_paths, StringComparer.Ordinal), ChangedVariables);
+    public Aliases Copy() => new(
+        new Dictionary<string, JsonPath>(_paths, StringComparer.Ordinal),
+        new Dictionary<string, string>(_numbers, StringComparer.Ordinal),
+        ChangedVariables);
+
+    /// <summary>
+    /// The Postman variable in <c>Number(pm.variables.get("max"))</c>, or in a local constant with that value,
+    /// or <see langword="null"/>. A variable that the script sets has another value than when the request was sent.
+    /// </summary>
+    public string? NumberVariable(Expression expression) => expression switch
+    {
+        Identifier id => _numbers.GetValueOrDefault(id.Name),
+        CallExpression { Callee: Identifier { Name: "Number" }, Arguments.Count: 1 } number
+            when VariableRules.GetCall(number.Arguments[0]) is { } variable && !ChangedVariables.Contains(variable) => variable,
+        _ => null,
+    };
 
     /// <summary>
     /// Registers the variables of <c>const json = pm.response.json();</c>. Returns false, and registers
-    /// nothing, unless every variable in the declaration holds the response or part of it.
+    /// nothing, unless every variable in the declaration is of a kind that this class knows.
     /// </summary>
     public bool TryDeclare(Statement statement)
     {
         if (statement is not VariableDeclaration declaration)
         {
             return false;
+        }
+
+        // A number must be const: a limit that is changed later would give a check with the wrong value.
+        if (declaration is { Kind: VariableDeclarationKind.Const, Declarations: [{ Id: Identifier constant, Init: { } value }] }
+            && NumberVariable(value) is { } variable)
+        {
+            _numbers[constant.Name] = variable;
+            return true;
         }
 
         var found = new List<(string Name, JsonPath Path)>();

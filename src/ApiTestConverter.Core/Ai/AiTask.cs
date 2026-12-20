@@ -11,6 +11,7 @@ namespace ApiTestConverter.Core.Ai;
 /// <param name="FirstLine">First line of the test in the class file, to connect build errors to the task.</param>
 /// <param name="LastLine">Last line of the test in the class file.</param>
 /// <param name="Shared">Where the request is sent, if ApiClientFixture sends it, or <see langword="null"/> if the test does.</param>
+/// <param name="RunsInEveryTest">Whether the script belongs to the collection, so its checks are a part of every test.</param>
 public sealed record AiTask(
     string RequestName,
     string ClassName,
@@ -21,7 +22,8 @@ public sealed record AiTask(
     IReadOnlyList<string> CheckNames,
     int FirstLine,
     int LastLine,
-    SharedRequestCode? Shared = null)
+    SharedRequestCode? Shared = null,
+    bool RunsInEveryTest = false)
 {
     /// <summary>Identifies the task, also when the project is generated again with answers.</summary>
     public string Id => $"{ClassName}.{MethodName}";

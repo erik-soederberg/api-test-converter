@@ -124,7 +124,7 @@ One row for each problem, also for small ones such as an unclear sentence.
 | 9 | A | 7 | The report says "The AI did not convert it either" about that script, but the AI was never asked | The real reason | tool | Next version |
 | 10 | A | 7 | The AI is not given the value of a variable that holds a JSON schema, so 4 checks are left | The schema is sent with the script | tool | |
 | 11 | A | 7 | The AI cannot convert a check whose name is computed, so the same check is left 15 times | The check is converted once, for all requests | tool | |
-| 12 | A | After the fix of 8 | The API answers 418 to `Create Booking`. Postman sends `Accept: */*` with every request, and the generated project does not | The same headers as in Postman | tool | |
+| 12 | A | After the fix of 8 | The API answers 418 to `Create Booking`. Postman sends `Accept: */*` with every request, and the generated project does not | The requests work as in Postman | tool | Next version |
 
 ## After fixes
 

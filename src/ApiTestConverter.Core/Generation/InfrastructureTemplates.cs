@@ -290,6 +290,10 @@ internal static class InfrastructureTemplates
                 Settings = ApiSettings.Load();
                 Variables = new ApiVariables(Settings.Variables);
                 Client = new HttpClient(new AuthHandler(Variables));
+
+                // HttpClient sends no Accept header by itself, and some APIs refuse such requests.
+                // A request with its own Accept header keeps it.
+                Client.DefaultRequestHeaders.Accept.ParseAdd("*/*");
             }
 
             public ApiSettings Settings { get; }

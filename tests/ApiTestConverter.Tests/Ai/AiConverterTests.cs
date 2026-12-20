@@ -238,6 +238,60 @@ public sealed class AiConverterTests : IDisposable
         Assert.Equal(2, _service.Prompts.Count);
     }
 
+    // ----- Requests that the fixture sends -----
+
+    [Fact]
+    public async Task Pre_request_script_of_a_shared_request_is_converted_in_the_fixture()
+    {
+        _service.Reply("Create", Json([], setup: "Fixture.Variables.Set(\"title\", Resolve(\"{{prefix}}-1\"));"));
+
+        var result = await ConvertAsync(suite: SharedSuite());
+
+        var prompt = Assert.Single(_service.Prompts).User;
+        Assert.Contains("<pre_request_script>\npm.environment.set(\"title\", makeTitle());", prompt);
+        Assert.Contains("<fixture_method>", prompt);
+        Assert.Contains("public Task<ApiResponse> CreateAsync()", prompt);
+
+        Assert.Contains("            // Converted by AI. Review it against the Postman script.\n            Fixture.Variables.Set(\"title\"", WrittenShared());
+        Assert.Contains("private ApiClientFixture Fixture => this;", WrittenShared());
+        Assert.DoesNotContain("TODO", WrittenShared());
+        Assert.DoesNotContain("title", Written());
+        Assert.Equal(0, result.Project.TodoCount);
+        Assert.DoesNotContain("Pre-request script", result.Project.Report.ToMarkdown());
+    }
+
+    [Fact]
+    public async Task Build_error_in_the_fixture_is_sent_back_for_the_right_request()
+    {
+        _service.Reply("Create", Json([], setup: Bad));
+        _service.Reply("Create", Json([], setup: "Fixture.Variables.Set(\"title\", \"x\");"));
+        _service.Answer("B", Good);
+
+        var result = await ConvertAsync(suite: SharedSuite(Request("B")));
+
+        Assert.True(result.Builds);
+        Assert.Equal(3, _service.Prompts.Count);
+        Assert.Contains("<request_name>\nCreate\n", _service.Prompts[^1].User);
+        Assert.Contains("CS0103: Broken. In the line: Broken();", _service.Prompts[^1].User);
+        Assert.Equal(1, result.Project.AiCheckCount);
+        Assert.DoesNotContain("Broken", WrittenShared());
+    }
+
+    [Fact]
+    public async Task Report_only_says_that_the_ai_did_not_convert_it_if_the_ai_replied()
+    {
+        _service.Reply("Create", Json([], notConverted: [new("makeTitle()", "It is not defined.")]));
+        var asked = await ConvertAsync(suite: SharedSuite());
+
+        Directory.Delete(_directory, recursive: true);
+        _service.Error = "No connection.";
+        var notAsked = await ConvertAsync(suite: SharedSuite());
+
+        Assert.Contains("Saves a variable. The AI did not convert it either", asked.Project.Report.ToMarkdown());
+        Assert.Contains("Saves a variable", notAsked.Project.Report.ToMarkdown());
+        Assert.DoesNotContain("did not convert it either", notAsked.Project.Report.ToMarkdown());
+    }
+
     // ----- Secrets -----
 
     [Fact]
@@ -259,14 +313,26 @@ public sealed class AiConverterTests : IDisposable
 
     private string Written() => File.ReadAllText(Path.Combine(_directory, "FolderTests.cs"));
 
+    private string WrittenShared() => File.ReadAllText(Path.Combine(_directory, "Infrastructure", SharedRequestCode.FileName));
+
+    /// <summary>"Get" needs the id from "Create", whose pre-request script the rules cannot convert.</summary>
+    private static TestSuite SharedSuite(params TestRequest[] more) => Suite(
+    [
+        new("Create", "POST", "{{baseUrl}}/api?title={{title}}", [], null, TestAuth.None, new TestScripts(
+            "pm.environment.set(\"title\", makeTitle());",
+            "pm.environment.set(\"id\", pm.response.json().id);")),
+        new("Get", "GET", "{{baseUrl}}/api/{{id}}", [], null, TestAuth.None, TestScripts.None),
+        .. more,
+    ]);
+
     private static TestSuite Suite(params TestRequest[] requests) =>
         new("Suite", [new TestGroup("Folder", requests, TestScripts.None)], [], TestScripts.None);
 
     private static TestRequest Request(string name) =>
         new(name, "GET", "{{baseUrl}}/api", [], null, TestAuth.None, new TestScripts(null, $"pm.test(\"Check {name}\", function () {{\n    pm.expect(isGood()).to.be.true;\n}});"));
 
-    private static string Json(AiCheck[] checks, string helpers = "", AiNotConverted[]? notConverted = null) =>
-        JsonSerializer.Serialize(new AiAnswer("", checks, helpers, notConverted ?? []), JsonSerializerOptions.Web);
+    private static string Json(AiCheck[] checks, string helpers = "", AiNotConverted[]? notConverted = null, string setup = "") =>
+        JsonSerializer.Serialize(new AiAnswer(setup, checks, helpers, notConverted ?? []), JsonSerializerOptions.Web);
 
     /// <summary>Gives the prepared replies for each request, in order.</summary>
     private sealed class FakeService : IAiService
@@ -323,13 +389,22 @@ public sealed class AiConverterTests : IDisposable
                 return BuildResult(code);
             }
 
-            var errors = code.Split('\n')
-                .Select((line, index) => (line, number: index + 1))
-                .Where(l => l.line.Trim() == "Broken();")
-                .Select(l => new BuildError("FolderTests.cs", l.number, "CS0103: Broken."))
-                .ToList();
+            var errors = ErrorsIn("FolderTests.cs", code);
+            var shared = Path.Combine(directory, "Infrastructure", SharedRequestCode.FileName);
+            if (File.Exists(shared))
+            {
+                errors.AddRange(ErrorsIn(SharedRequestCode.FileName, await File.ReadAllTextAsync(shared, cancellationToken)));
+            }
+
             return new BuildResult(errors.Count == 0, errors);
         }
+
+        private static List<BuildError> ErrorsIn(string file, string code) =>
+            code.Split('\n')
+                .Select((line, index) => (line, number: index + 1))
+                .Where(l => l.line.Trim() == "Broken();")
+                .Select(l => new BuildError(file, l.number, "CS0103: Broken."))
+                .ToList();
 
         public async Task<IReadOnlyList<TestOutcome>> TestAsync(string directory, IReadOnlyList<string>? tests, CancellationToken cancellationToken = default)
         {

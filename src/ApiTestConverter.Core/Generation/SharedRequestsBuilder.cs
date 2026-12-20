@@ -12,11 +12,16 @@ namespace ApiTestConverter.Core.Generation;
 internal sealed class SharedRequestsBuilder(string ns, RequestSetupCode requestSetup, VariableFlow flow, SecretMask secrets)
 {
     private readonly CodeWriter _code = new(secrets: secrets);
+    private readonly Dictionary<TestRequest, SharedRequestCode> _methods = new(ReferenceEqualityComparer.Instance);
 
     public int TodoCount => _code.TodoCount;
 
+    /// <summary>The method that sends a request, after <see cref="Build"/>, or <see langword="null"/> if it is not shared.</summary>
+    public SharedRequestCode? MethodFor(TestRequest request) => _methods.GetValueOrDefault(request);
+
     /// <summary>The source file, or <see langword="null"/> if no request is shared.</summary>
-    public string? Build()
+    /// <param name="aiSetups">The AI's conversions of pre-request scripts, for the requests that have one.</param>
+    public string? Build(IReadOnlyDictionary<TestRequest, string> aiSetups)
     {
         if (flow.Producers.Count == 0)
         {
@@ -30,17 +35,28 @@ internal sealed class SharedRequestsBuilder(string ns, RequestSetupCode requestS
         _code.Line("public sealed partial class ApiClientFixture");
         _code.OpenBlock();
 
+        if (flow.Producers.Any(aiSetups.ContainsKey))
+        {
+            _code.Line("// The code from the AI is written as in a test, so these names exist here too.");
+            _code.Line("private ApiClientFixture Fixture => this;");
+            _code.Line();
+            _code.Line("private string Resolve(string text) => Variables.Resolve(text);");
+        }
+
         foreach (var request in flow.Producers)
         {
             _code.Line();
-            WriteMethod(request);
+            var start = _code.Position;
+            var firstLine = _code.LineNumber;
+            WriteMethod(request, aiSetups.GetValueOrDefault(request));
+            _methods[request] = new SharedRequestCode(_code.TextFrom(start), firstLine);
         }
 
         _code.CloseBlock();
         return _code.ToString();
     }
 
-    private void WriteMethod(TestRequest request)
+    private void WriteMethod(TestRequest request, string? aiSetup)
     {
         var name = requestSetup.SharedName(request)!;
         var field = "_" + char.ToLowerInvariant(name[0]) + name[1..];
@@ -56,7 +72,7 @@ internal sealed class SharedRequestsBuilder(string ns, RequestSetupCode requestS
         _code.Line("async Task<ApiResponse> SendOnceAsync()");
         _code.OpenBlock();
 
-        var authExpression = requestSetup.Write(_code, request, inFixture: true);
+        var authExpression = requestSetup.Write(_code, request, inFixture: true, aiSetup);
         _code.Line();
         _code.Line($"return await SendAsync(request, {authExpression});");
 

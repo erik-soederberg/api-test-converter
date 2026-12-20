@@ -24,7 +24,7 @@ internal sealed partial class RequestReporter(TestSuite suite, TestGroup group, 
         IReadOnlyList<string?> leftovers,
         AiOutcome? ai)
     {
-        var suffix = ai is null ? "" : NotByAi;
+        var suffix = ai is { Replied: true } ? NotByAi : "";
 
         var checkReports = checks.Select(check => new CheckReport(secrets.Apply(check.Name), ConvertedBy.Rules))
             .Concat((ai?.Answer?.Checks ?? []).Select(check => new CheckReport(secrets.Apply(check.Name), ConvertedBy.Ai)))

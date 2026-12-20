@@ -25,7 +25,7 @@ internal sealed class TestClassBuilder(
         ["Fixture", "Resolve", "SendAsync", "Check", "Equals", "GetHashCode", "GetType", "MemberwiseClone", "ToString", "Finalize"];
 
     private readonly CodeWriter _code = new(secrets: secrets);
-    private readonly List<AiTask> _aiTasks = [];
+    private readonly List<(TestRequest Request, AiTask Task)> _aiTasks = [];
     private readonly List<RequestReport> _reports = [];
 
     public int TestCount { get; private set; }
@@ -35,8 +35,8 @@ internal sealed class TestClassBuilder(
     /// <summary>What was converted, one per request.</summary>
     public IReadOnlyList<RequestReport> Reports => _reports;
 
-    /// <summary>What the rules did not convert and the AI can try.</summary>
-    public IReadOnlyList<AiTask> AiTasks => _aiTasks;
+    /// <summary>What the rules did not convert and the AI can try, with the request that each task is about.</summary>
+    public IReadOnlyList<(TestRequest Request, AiTask Task)> AiTasks => _aiTasks;
 
     public string Build()
     {
@@ -168,10 +168,8 @@ internal sealed class TestClassBuilder(
         var checkNames = testScripts.SelectMany(ScriptConverter.CheckNames).ToList();
         var testScript = Join(testScripts);
 
-        // A shared request is sent by the fixture, so its pre-request script cannot be placed in the test.
-        var preRequestScript = requestSetup.SharedName(request) is not null
-            ? null
-            : Join(new[] { suite.Scripts, group.Scripts, request.Scripts }.Select(s => PreRequestConverter.Convert(s.PreRequest).Remaining));
+        var preRequestScript = Join(new[] { suite.Scripts, group.Scripts, request.Scripts }
+            .Select(s => PreRequestConverter.Convert(s.PreRequest).Remaining));
 
         // Code that only controls the run order has no counterpart in xUnit (difficulty D10). It stays as TODO.
         if (testScript is not null
@@ -183,7 +181,8 @@ internal sealed class TestClassBuilder(
 
         if (preRequestScript is not null || testScript is not null)
         {
-            _aiTasks.Add(new AiTask(request.Name, className, methodName, testCode, preRequestScript, testScript, checkNames, firstLine, lastLine));
+            var task = new AiTask(request.Name, className, methodName, testCode, preRequestScript, testScript, checkNames, firstLine, lastLine);
+            _aiTasks.Add((request, task));
         }
     }
 

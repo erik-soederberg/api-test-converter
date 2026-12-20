@@ -1,4 +1,41 @@
+# Style
+
+Write what an experienced C# developer would write in an xUnit test: short, with `Assert.Equal` and the other
+assertions. Test the same thing as the script, but do not copy how JavaScript does it.
+
+- Do not write functions that imitate JavaScript conversions, such as `String(x)`, `Number(x)`, `undefined` or `NaN`.
+- Compare values of the right type: text with text, numbers as `decimal`, and `true` or `false` as `bool`.
+- Do not handle a variable or a property that is missing. The test shall fail then, and it does so by itself.
+- Write a function in `helpers` only if the script has one, or if the same code is needed more than once.
+
 # Examples
+
+## Compare with saved variables
+
+```javascript
+pm.test("Order has the values that were sent", function () {
+    const order = pm.response.json();
+    pm.expect(String(order.customer)).to.eql(String(pm.environment.get("customer")));
+    pm.expect(order.price).to.eql(Number(pm.environment.get("price")));
+    pm.expect(order.paid).to.eql(String(pm.environment.get("paid")) === "true");
+});
+```
+
+`body`:
+
+```csharp
+Assert.Equal(response.Variables.Get("customer"), JsonAssert.TextAt(response.Json, "customer"));
+Assert.Equal(decimal.Parse(response.Variables.Get("price")!, System.Globalization.CultureInfo.InvariantCulture), JsonAssert.At(response.Json, "price").GetDecimal());
+Assert.Equal(response.Variables.Get("paid") == "true", JsonAssert.At(response.Json, "paid").GetBoolean());
+```
+
+A pre-request script that raises the price, `pm.environment.set("price", Number(pm.environment.get("price")) + 50)`,
+as `setup`:
+
+```csharp
+var price = decimal.Parse(Fixture.Variables.Get("price")!, System.Globalization.CultureInfo.InvariantCulture) + 50;
+Fixture.Variables.Set("price", price.ToString(System.Globalization.CultureInfo.InvariantCulture));
+```
 
 ## Loops and lodash
 

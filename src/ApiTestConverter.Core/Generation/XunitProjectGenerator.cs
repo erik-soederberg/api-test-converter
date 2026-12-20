@@ -46,7 +46,7 @@ public sealed class XunitProjectGenerator
         var testCount = 0;
         var todoCount = 0;
         var requestReports = new List<RequestReport>();
-        var aiTasks = new List<AiTask>();
+        var aiTasks = new List<(TestRequest Request, AiTask Task)>();
 
         // Found first: the token request's test does not need to save the token again.
         var tokenSource = BearerTokenRule.Find(suite);
@@ -68,7 +68,7 @@ public sealed class XunitProjectGenerator
         }
 
         var initialize = InitializeMethod(suite, tokenSource, requestSetup, secrets);
-        var sharedRequestsFile = sharedRequests.Build();
+        var sharedRequestsFile = sharedRequests.Build(SharedSetups(aiTasks, requestSetup, aiOutcomes));
         todoCount += initialize.TodoCount + sharedRequests.TodoCount;
 
         var secretKeys = SecretKeys(suite, environments, auth);
@@ -97,7 +97,7 @@ public sealed class XunitProjectGenerator
             .Replace(InfrastructureTemplates.InitializePlaceholder, initialize.ToString().TrimEnd('\n'), StringComparison.Ordinal)));
         if (sharedRequestsFile is not null)
         {
-            files.Add(new GeneratedFile("Infrastructure/ApiClientFixture.SharedRequests.cs", sharedRequestsFile));
+            files.Add(new GeneratedFile($"Infrastructure/{SharedRequestCode.FileName}", sharedRequestsFile));
         }
 
         files.Add(Infrastructure("ApiCollection", projectName, Template(InfrastructureTemplates.ApiCollection)));
@@ -123,7 +123,27 @@ public sealed class XunitProjectGenerator
             tokenSource?.Request.Name,
             flow.Producers.Select(request => request.Name).ToList(),
             report,
-            aiTasks);
+            aiTasks.Select(t => t.Task with { Shared = sharedRequests.MethodFor(t.Request) }).ToList());
+    }
+
+    /// <summary>The AI's setup code for requests that the fixture sends. It belongs there and not in the test.</summary>
+    private static Dictionary<TestRequest, string> SharedSetups(
+        List<(TestRequest Request, AiTask Task)> aiTasks,
+        RequestSetupCode requestSetup,
+        IReadOnlyDictionary<string, AiOutcome> aiOutcomes)
+    {
+        var setups = new Dictionary<TestRequest, string>(ReferenceEqualityComparer.Instance);
+        foreach (var (request, task) in aiTasks)
+        {
+            if (requestSetup.SharedName(request) is not null
+                && aiOutcomes.GetValueOrDefault(task.Id)?.Answer?.Setup is { } setup
+                && !string.IsNullOrWhiteSpace(setup))
+            {
+                setups[request] = setup;
+            }
+        }
+
+        return setups;
     }
 
     /// <summary>

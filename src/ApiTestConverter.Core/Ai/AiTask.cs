@@ -10,6 +10,7 @@ namespace ApiTestConverter.Core.Ai;
 /// <param name="CheckNames">Names of the Postman checks in the test script. The answer must account for all of them.</param>
 /// <param name="FirstLine">First line of the test in the class file, to connect build errors to the task.</param>
 /// <param name="LastLine">Last line of the test in the class file.</param>
+/// <param name="Shared">Where the request is sent, if ApiClientFixture sends it, or <see langword="null"/> if the test does.</param>
 public sealed record AiTask(
     string RequestName,
     string ClassName,
@@ -19,8 +20,18 @@ public sealed record AiTask(
     string? TestScript,
     IReadOnlyList<string> CheckNames,
     int FirstLine,
-    int LastLine)
+    int LastLine,
+    SharedRequestCode? Shared = null)
 {
     /// <summary>Identifies the task, also when the project is generated again with answers.</summary>
     public string Id => $"{ClassName}.{MethodName}";
+}
+
+/// <summary>The generated method that sends a shared request. A converted pre-request script is placed in it.</summary>
+/// <param name="Code">The method, with the original pre-request script as a TODO comment.</param>
+/// <param name="FirstLine">First line of the method in <see cref="FileName"/>.</param>
+public sealed record SharedRequestCode(string Code, int FirstLine)
+{
+    /// <summary>The file with all shared requests, without its folder, as in the compiler's error messages.</summary>
+    public const string FileName = "ApiClientFixture.SharedRequests.cs";
 }

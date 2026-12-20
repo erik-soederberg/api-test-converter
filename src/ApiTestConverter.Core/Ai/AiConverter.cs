@@ -137,8 +137,8 @@ public sealed class AiConverter(IAiService service, IProjectRunner runner)
             {
                 // A missing brace gives errors further down, so the nearest answer above the error is blamed.
                 var culprit = inserted
-                    .Where(a => $"{a.Task.ClassName}.cs" == error.File && places[a.Task.Id].FirstLine <= error.Line)
-                    .MaxBy(a => places[a.Task.Id].FirstLine);
+                    .Where(a => FirstLine(places[a.Task.Id], error.File) <= error.Line)
+                    .MaxBy(a => FirstLine(places[a.Task.Id], error.File));
 
                 if (culprit is not null)
                 {
@@ -174,10 +174,19 @@ public sealed class AiConverter(IAiService service, IProjectRunner runner)
         }
     }
 
+    /// <summary>
+    /// Where the answer to a task starts in a file, or <see langword="null"/> if it is not in that file.
+    /// The answer to a shared request is in two files: the setup in the fixture and the checks in the test class.
+    /// </summary>
+    private static int? FirstLine(AiTask task, string file) =>
+        file == $"{task.ClassName}.cs" ? task.FirstLine
+        : file == SharedRequestCode.FileName && task.PreRequestScript is not null ? task.Shared?.FirstLine
+        : null;
+
     /// <summary>The line with the error, so the AI can see which part of its answer it is.</summary>
     private static string SourceLine(GeneratedProject project, BuildError error)
     {
-        var lines = project.Files.FirstOrDefault(f => f.Path == error.File)?.Content.Split('\n');
+        var lines = project.Files.FirstOrDefault(f => f.Path.Split('/')[^1] == error.File)?.Content.Split('\n');
         return lines is not null && error.Line >= 1 && error.Line <= lines.Length
             ? $" In the line: {lines[error.Line - 1].Trim()}"
             : "";

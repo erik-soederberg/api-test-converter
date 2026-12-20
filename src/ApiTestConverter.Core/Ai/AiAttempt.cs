@@ -31,7 +31,7 @@ internal sealed class AiAttempt(AiTask task)
 
     public AiOutcome Outcome => IsUsable
         ? AiOutcome.Of(Answer!)
-        : AiOutcome.Failed(Shorten(_failure ?? Problems.FirstOrDefault() ?? "There is no answer."));
+        : AiOutcome.Failed(Shorten(_failure ?? Problems.FirstOrDefault() ?? "There is no answer."), replied: _replies > 0);
 
     public void Receive(string? text)
     {

@@ -25,7 +25,9 @@ test the same thing as the original: not less, not more.
 The answer is a JSON object. Use an empty string or an empty list for what is not needed.
 
 - `setup`: C# statements that replace the pre-request script. They are placed in the test method, before
-  the request is built, so they may use `await`.
+  the request is built, so they may use `await`. If there is a `fixture_method`, the request is sent there,
+  once for all tests, and `setup` is placed in that method instead. `Fixture`, `Resolve` and `SendAsync` work
+  there too, but `helpers` do not: declare the functions that `setup` needs in `setup` itself.
 - `checks`: one entry for each converted `pm.test`. `name` is the name in Postman. `body` is the C#
   statements of the check. They are placed in an `Action` in `Assert.Multiple`, after the response has been
   read, so they may not use `await` or `return` a value.

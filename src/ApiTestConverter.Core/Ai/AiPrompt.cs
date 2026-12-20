@@ -23,6 +23,10 @@ public sealed record AiPrompt(string System, string User)
         Section(user, "pre_request_script", task.PreRequestScript);
         Section(user, "test_script", task.TestScript);
         Section(user, "generated_test", task.TestCode);
+        if (task.PreRequestScript is not null)
+        {
+            Section(user, "fixture_method", task.Shared?.Code);
+        }
 
         return new AiPrompt(Instructions.Value, secrets.Apply(user.ToString()));
     }

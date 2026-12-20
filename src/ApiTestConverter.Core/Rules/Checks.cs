@@ -8,19 +8,24 @@ namespace ApiTestConverter.Core.Rules;
 /// <param name="Remaining">
 /// Source of the statements that were not converted, or <see langword="null"/> if everything was converted.
 /// </param>
-/// <param name="UnconvertedCheckCount">Number of <c>pm.test</c> and <c>tests["..."]</c> that were not converted.</param>
+/// <param name="UnconvertedChecks">Every <c>pm.test</c> and <c>tests["..."]</c> that was not converted, also inside an <c>if</c> or a loop.</param>
 /// <param name="HandledElsewhere">
 /// Statements that the generated project handles in another way, such as saving the Bearer token.
 /// </param>
 public sealed record ScriptConversion(
     IReadOnlyList<Check> Checks,
     string? Remaining,
-    int UnconvertedCheckCount,
+    IReadOnlyList<UnconvertedCheck> UnconvertedChecks,
     IReadOnlyList<HandledStatement> HandledElsewhere)
 {
     /// <summary>Nothing to convert.</summary>
-    public static ScriptConversion Empty { get; } = new([], null, 0, []);
+    public static ScriptConversion Empty { get; } = new([], null, [], []);
 }
+
+/// <summary>A Postman check that the rules did not convert.</summary>
+/// <param name="Name">The name given to <c>pm.test</c>, or <see langword="null"/> if it is computed when the script runs.</param>
+/// <param name="Reason">What the rules do not handle. Never contains code from the script.</param>
+public sealed record UnconvertedCheck(string? Name, string Reason);
 
 /// <summary>A statement that saves <paramref name="Variable"/>, which the generated project does somewhere else.</summary>
 public sealed record HandledStatement(string Variable, string Source);

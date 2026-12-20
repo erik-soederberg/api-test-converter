@@ -30,7 +30,7 @@ public static class ScriptConverter
         if (VariableRules.Parse(script) is not { } ast)
         {
             // Not valid JavaScript: keep it all.
-            return new ScriptConversion([], script.Trim(), 0, []);
+            return new ScriptConversion([], script.Trim(), [], []);
         }
 
         var aliases = new Aliases(VariableRules.ChangedIn(ast));
@@ -38,7 +38,8 @@ public static class ScriptConverter
         var aliasDeclarations = new List<Statement>();
         var remaining = new List<Statement>();
         var handled = new List<HandledStatement>();
-        var unconvertedChecks = 0;
+        var unconvertedChecks = new List<UnconvertedCheck>();
+        var functions = UnconvertedReason.FunctionsIn(ast);
 
         foreach (var statement in ast.Body)
         {
@@ -62,10 +63,7 @@ public static class ScriptConverter
             else
             {
                 remaining.Add(statement);
-                if (LooksLikeCheck(statement))
-                {
-                    unconvertedChecks++;
-                }
+                unconvertedChecks.AddRange(UnconvertedIn(statement, functions));
             }
         }
 
@@ -81,26 +79,34 @@ public static class ScriptConverter
     /// What is left of a script when the checks in <paramref name="converted"/> are done in another way.
     /// Declarations are kept only if something else is left that can use them.
     /// </summary>
-    internal static (string? Source, int CheckCount) Without(string? script, IReadOnlySet<string> converted)
+    /// <param name="script">What the rules did not convert.</param>
+    /// <param name="converted">Names of converted checks. A name is removed when its check is found, because two checks may share a name.</param>
+    internal static (string? Source, IReadOnlyList<UnconvertedCheck> Checks) Without(string? script, List<string> converted)
     {
         if (VariableRules.Parse(script) is not { } ast)
         {
-            return (string.IsNullOrWhiteSpace(script) ? null : script, 0);
+            return (string.IsNullOrWhiteSpace(script) ? null : script, []);
         }
 
+        var functions = UnconvertedReason.FunctionsIn(ast);
         var kept = new List<Statement>();
+        var unconverted = new List<UnconvertedCheck>();
+
         foreach (var statement in ast.Body)
         {
-            var names = CheckNames(statement);
-            if (names.Count == 0 || !names.All(converted.Contains))
+            var checks = UnconvertedIn(statement, functions);
+            var left = checks.Where(check => check.Name is null || !converted.Remove(check.Name)).ToList();
+            unconverted.AddRange(left);
+
+            if (checks.Count == 0 || left.Count > 0)
             {
                 kept.Add(statement);
             }
         }
 
-        return kept.All(statement => statement is VariableDeclaration or FunctionDeclaration or EmptyStatement)
-            ? (null, 0)
-            : (string.Join("\n\n", kept.Select(statement => Source(script!, statement))), kept.Count(LooksLikeCheck));
+        return kept.All(IsDeclaration)
+            ? (null, [])
+            : (string.Join("\n\n", kept.Select(statement => Source(script!, statement))), unconverted);
     }
 
     /// <summary>
@@ -108,20 +114,54 @@ public static class ScriptConverter
     /// A name that is not a constant is left out.
     /// </summary>
     internal static IReadOnlyList<string> CheckNames(string? script) =>
-        VariableRules.Parse(script) is { } ast ? CheckNames(ast) : [];
+        VariableRules.Parse(script) is { } ast ? CheckNodes(ast).Select(NameOf).OfType<string>().ToList() : [];
 
-    private static List<string> CheckNames(Node ast) =>
-        VariableRules.SelfAndDescendants(ast)
-            .OfType<Statement>()
-            .Where(LooksLikeCheck)
-            .Select(statement => ((ExpressionStatement)statement).Expression switch
-            {
-                CallExpression { Arguments.Count: > 0 } test => JsonLiteral.String(test.Arguments[0]),
-                AssignmentExpression { Left: MemberExpression { Computed: true, Property: StringLiteral name } } => name.Value,
-                _ => null,
-            })
-            .OfType<string>()
+    /// <summary>
+    /// Why the parts of <paramref name="script"/> that are not checks were not converted. Empty if there are no
+    /// such parts. Declarations do not count: they do nothing by themselves.
+    /// </summary>
+    internal static IReadOnlyList<string> ReasonsOutsideChecks(string? script)
+    {
+        if (string.IsNullOrWhiteSpace(script))
+        {
+            return [];
+        }
+
+        if (VariableRules.Parse(script) is not { } ast)
+        {
+            return [UnconvertedReason.InvalidScript];
+        }
+
+        var functions = UnconvertedReason.FunctionsIn(ast);
+        return ast.Body
+            .Where(statement => !IsDeclaration(statement) && !CheckNodes(statement).Any())
+            .SelectMany(statement => UnconvertedReason.Of(statement, functions))
+            .Distinct(StringComparer.Ordinal)
             .ToList();
+    }
+
+    /// <summary>The checks in a statement that was not converted: the statement itself, or those inside an <c>if</c> or a loop.</summary>
+    private static List<UnconvertedCheck> UnconvertedIn(Statement statement, IReadOnlySet<string> functions) =>
+        CheckNodes(statement)
+            .Select(check => new UnconvertedCheck(NameOf(check), string.Join(", ", UnconvertedReason.Of(statement, functions))))
+            .ToList();
+
+    /// <summary>All <c>pm.test(...)</c> and <c>tests["..."] = ...</c> in a piece of script.</summary>
+    private static IEnumerable<Node> CheckNodes(Node code) =>
+        VariableRules.SelfAndDescendants(code).Where(node => node
+            is CallExpression { Callee: MemberExpression { Object: Identifier { Name: "pm" }, Property: Identifier { Name: "test" } } }
+            or AssignmentExpression { Left: MemberExpression { Object: Identifier { Name: "tests" } } });
+
+    /// <summary>The name of a check from <see cref="CheckNodes"/>, or <see langword="null"/> if it is not a constant.</summary>
+    private static string? NameOf(Node check) => check switch
+    {
+        CallExpression { Arguments.Count: > 0 } test => JsonLiteral.String(test.Arguments[0]),
+        AssignmentExpression { Left: MemberExpression { Computed: true, Property: StringLiteral name } } => name.Value,
+        _ => null,
+    };
+
+    private static bool IsDeclaration(Statement statement) =>
+        statement is VariableDeclaration or FunctionDeclaration or EmptyStatement;
 
     /// <summary><c>pm.test("name", function () { ... })</c> or <c>tests["name"] = condition;</c>.</summary>
     private static Check? CheckOf(Statement statement, Aliases aliases)
@@ -186,14 +226,6 @@ public static class ScriptConverter
 
         return assertions;
     }
-
-    /// <summary>Whether a statement that was not converted is a Postman check, for the statistics.</summary>
-    private static bool LooksLikeCheck(Statement statement) =>
-        statement is ExpressionStatement
-        {
-            Expression: CallExpression { Callee: MemberExpression { Object: Identifier { Name: "pm" }, Property: Identifier { Name: "test" } } }
-                or AssignmentExpression { Left: MemberExpression { Object: Identifier { Name: "tests" } } },
-        };
 
     private static string Source(string script, Node node) => script[node.Start..node.End];
 }

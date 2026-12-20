@@ -65,6 +65,10 @@ step "Convert the collection"
 dotnet run --project src/ApiTestConverter.Cli -c Release --no-build -- \
   convert "$collection" -e "$environment" -o "$work/generated" | tee "$work/convert.txt"
 
+step "Analyze must give the same report as convert"
+dotnet run --project src/ApiTestConverter.Cli -c Release --no-build -- analyze "$collection" >"$work/analyze.md"
+diff --strip-trailing-cr -u "$work/analyze.md" "$work/generated/conversion-report.md" || fail "analyze and convert do not agree"
+
 step "Build the generated project"
 dotnet build "$work/generated" --nologo -v quiet
 

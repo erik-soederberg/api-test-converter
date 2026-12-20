@@ -22,11 +22,11 @@ collections. Here the installed tool is tested on three more, by a person who fo
 | API | Public practice API | Must run locally, see below | |
 | Licence | MIT | MIT | Own |
 | Source | [qasimmahmood95/postman-api-automation](https://github.com/qasimmahmood95/postman-api-automation/tree/e5099ed0c43ea12b8204a02cb956a56e010075d9) | [err0r500/go-realworld-clean](https://github.com/err0r500/go-realworld-clean/tree/137f16f344f03dc4e3c8b5096b7b5593b234f508) | |
-| Collection | `collections/restful-booker.postman_collection.json` | `api/Conduit.postman_collection.json` | |
-| Environment | `environments/production.postman_environment.json` | `api/Conduit.postman_environment.json` | |
+| Collection | [restful-booker.postman_collection.json](https://github.com/qasimmahmood95/postman-api-automation/blob/e5099ed0c43ea12b8204a02cb956a56e010075d9/collections/restful-booker.postman_collection.json) | [Conduit.postman_collection.json](https://github.com/err0r500/go-realworld-clean/blob/137f16f344f03dc4e3c8b5096b7b5593b234f508/api/Conduit.postman_collection.json) | |
+| Environment | [production.postman_environment.json](https://github.com/qasimmahmood95/postman-api-automation/blob/e5099ed0c43ea12b8204a02cb956a56e010075d9/environments/production.postman_environment.json) | [Conduit.postman_environment.json](https://github.com/err0r500/go-realworld-clean/blob/137f16f344f03dc4e3c8b5096b7b5593b234f508/api/Conduit.postman_environment.json) | |
 
-The links go to a fixed commit, so the test can be repeated with the same files. Build C before you test A and B,
-and without looking at the rules or at [DIFFICULTIES.md](../demo/collections/DIFFICULTIES.md).
+To download a file, open its link and choose "Download raw file". The links go to a fixed commit, so the test can
+be repeated with the same files. Build C before you test A and B, and without looking at the rules or at [DIFFICULTIES.md](../demo/collections/DIFFICULTIES.md).
 
 ### The API for B
 
@@ -57,22 +57,53 @@ because it checks too little.
 
 ## First result
 
-Date:
-Version:
+Date: 20 December 2026 (A)\
+Version: `0.1.0+a36c693e474eba8aab13a6caccbafc0da7655ec6`
 
 | | A | B | C |
 | --- | --- | --- | --- |
-| Newman: assertions passed / failed | | | |
-| Checks in the report | | | |
-| Converted by rules | | | |
-| Left as TODO, rules only | | | |
-| Builds without changes (yes/no) | | | |
-| Tests passed / failed, rules only | | | |
-| Converted by AI | | | not tested |
-| Left as TODO, with AI | | | not tested |
-| Tests passed / failed, with AI | | | not tested |
+| Newman: assertions passed / failed | 57 / 0 | | |
+| Checks in the report | 57 | | |
+| Converted by rules | 26 (46 %) | | |
+| Left as TODO, rules only | 31 (54 %) | | |
+| Builds without changes (yes/no) | yes | | |
+| Tests passed / failed, rules only | 9 / 6 | | |
+| Converted by AI | 12 (21 %) | | not tested |
+| Left as TODO, with AI | 19 (33 %) | | not tested |
+| Tests passed / failed, with AI | 8 / 7 | | not tested |
 | Checks read by hand / too weak or wrong | | | |
 | Minutes from empty folder to first test run | | | |
+
+### A: what the first result shows
+
+Newman and the report count the same number of checks, 57, so no check is lost without being reported.
+
+| Why a check is left as TODO | Checks |
+| --- | --- |
+| The same check of the response time, run for each of the 15 requests. Its name is a template string | 15 |
+| Compares with saved values, or has several conditions | 7 |
+| JSON schema | 6 |
+| Saves a variable | 2 |
+| Loop | 1 |
+
+All six failed tests have the same cause. The pre-request script that creates the test data is a TODO, so
+`Create Booking with Dynamic Test Data` sends a booking without values and gets 400. The other five need the id of
+that booking, and say so in their error message.
+
+With AI, 15 requests took 6 minutes and 44 seconds, 181,028 input tokens (117,711 cached) and 42,174 output tokens.
+The project built. The AI converted 12 of the 31 checks that were left:
+
+| Why a check is still TODO with AI | Checks |
+| --- | --- |
+| The response time. The AI may only use the exact name of a check, and this name is computed when the script runs | 15 |
+| JSON schema that is read from a collection variable. The AI is not given the value, although it is in the collection | 4 |
+
+Fewer tests pass with AI than without, 8 instead of 9. The main cause is in the tool: `Create Booking with Dynamic
+Test Data` is sent once by the fixture, and for such requests the tool does not send the pre-request script to the AI.
+The booking still has no values, so the same six tests fail. The seventh, `Get Booking IDs Includes New Booking`, now
+also looks for the new booking, as in Postman, and it does not exist.
+
+Steps 6 and 8 were run by Claude Code with the commands above. The other steps were run by hand.
 
 ## Problems found
 
@@ -80,7 +111,17 @@ One row for each problem, also for small ones such as an unclear sentence.
 
 | No. | Collection | Step | What happened | What I expected | Type (tool, guide, collection, API) | Fixed in |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | | | | | | |
+| 1 | A | Before 1 | The guide sets environment variables only in PowerShell. I used Git Bash | Commands for both terminals | guide | |
+| 2 | A | 4 | `convert` says 25 TODO comments, but the report lists 34 parts. One comment can cover several checks | The same number, or an explanation | tool | |
+| 3 | A | 3 | 15 checks are called "(name computed by the script)" and 22 have the reason "Not recognized by the rules" | To see which check it is and why it was not converted | tool | |
+| 4 | A | Before 1 | It was not clear why the folder should be outside the repository | A reason in the protocol | guide | |
+| 5 | A | Before 1 | The collection had to be downloaded with commands | A file to download | guide | This protocol |
+| 6 | A | 6 and 7 | The commands look complicated: long options, and a password to set by hand with `export` before the tests | To be told the exact next command, and a simpler way to give the password | tool, guide | |
+| 7 | A | 7 | Nothing was shown for almost seven minutes while the AI worked | To see how far it has come | tool | |
+| 8 | A | 7 | The pre-request script of a request that is sent once by the fixture is never sent to the AI. The tests that need it fail | The AI converts it | tool | |
+| 9 | A | 7 | The report says "The AI did not convert it either" about that script, but the AI was never asked | The real reason | tool | |
+| 10 | A | 7 | The AI is not given the value of a variable that holds a JSON schema, so 4 checks are left | The schema is sent with the script | tool | |
+| 11 | A | 7 | The AI cannot convert a check whose name is computed, so the same check is left 15 times | The check is converted once, for all requests | tool | |
 
 ## After fixes
 

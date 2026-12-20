@@ -7,7 +7,7 @@ using ApiTestConverter.Core.Sources.Postman;
 
 namespace ApiTestConverter.Cli;
 
-/// <summary>apitest-convert convert: Postman collection -> xUnit project on disk.</summary>
+/// <summary>apitest-converter convert: Postman collection -> xUnit project on disk.</summary>
 internal static class ConvertCommand
 {
     public static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error)

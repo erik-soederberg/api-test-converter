@@ -29,7 +29,7 @@ dotnet tool install --global ApiTestConverter --source ./artifacts/package
 Open a new terminal and check that it works:
 
 ```powershell
-apitest-convert --version
+apitest-converter --version
 ```
 
 To update, run `dotnet tool uninstall --global ApiTestConverter` and then the two commands above again.
@@ -44,7 +44,7 @@ The files can contain passwords. Do not commit them to Git before you have check
 ### 3. See what can be converted
 
 ```powershell
-apitest-convert analyze my-collection.json
+apitest-converter analyze my-collection.json
 ```
 
 This shows how many checks the rules can convert, and why the rest cannot be converted. It writes no files,
@@ -53,7 +53,7 @@ sends nothing to the API and uses no AI.
 ### 4. Convert
 
 ```powershell
-apitest-convert convert my-collection.json -e my-environment.json -o MyTests
+apitest-converter convert my-collection.json -e my-environment.json -o MyTests
 ```
 
 The folder `MyTests` is now an xUnit project. Read `MyTests/conversion-report.md` to see what is left to do.
@@ -79,7 +79,7 @@ not converted. The report shows the last kind as "Pre-request script" under "Lef
 ### 6. Let AI convert the rest
 
 ```powershell
-apitest-convert convert my-collection.json -e my-environment.json -o MyTests-ai --ai claude-code
+apitest-converter convert my-collection.json -e my-environment.json -o MyTests-ai --ai claude-code
 ```
 
 The AI is only asked about requests where the rules left something. The answers are built, and one that does not
@@ -128,7 +128,7 @@ dotnet run --project demo/DemoApi
 Then, in another terminal in the same folder:
 
 ```powershell
-apitest-convert convert demo/collections/tickets.postman_collection.json -e demo/collections/environments/local.postman_environment.json -o artifacts/demo
+apitest-converter convert demo/collections/tickets.postman_collection.json -e demo/collections/environments/local.postman_environment.json -o artifacts/demo
 $env:APITEST_APIPASSWORD = "demo-password"
 $env:APITEST_APIKEY = "demo-api-key"
 dotnet test artifacts/demo
@@ -154,7 +154,7 @@ ApiTestConverter/
 │  │  ├─ Generation/          Writes the xUnit project
 │  │  ├─ Ai/                  Asks the AI about the rest, builds, runs and retries
 │  │  └─ Reporting/           The conversion report
-│  └─ ApiTestConverter.Cli/   The command-line tool (apitest-convert)
+│  └─ ApiTestConverter.Cli/   The command-line tool (apitest-converter)
 └─ tests/
    ├─ ApiTestConverter.Tests/ Unit tests for Core
    ├─ e2e/                    The whole flow against the demo API, and the packaged tool

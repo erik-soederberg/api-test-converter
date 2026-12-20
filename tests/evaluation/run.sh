@@ -31,7 +31,7 @@ measure() {
   # The API is restarted before each step, so one run cannot affect the next. Only convert is timed.
   start_api
   start=$(date +%s%N)
-  dotnet src/ApiTestConverter.Cli/bin/Release/net10.0/apitest-convert.dll \
+  dotnet src/ApiTestConverter.Cli/bin/Release/net10.0/apitest-converter.dll \
     convert "$collection" -e "$environment" -o "$dir/generated" "$@" >"$dir/convert.txt" 2>&1 || exit_code=$?
   end=$(date +%s%N)
   stop_api

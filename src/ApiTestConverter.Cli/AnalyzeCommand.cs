@@ -5,7 +5,7 @@ using ApiTestConverter.Core.Sources.Postman;
 namespace ApiTestConverter.Cli;
 
 /// <summary>
-/// apitest-convert analyze: shows what the rules can convert. Writes no files, sends no requests and uses no AI.
+/// apitest-converter analyze: shows what the rules can convert. Writes no files, sends no requests and uses no AI.
 /// </summary>
 internal static class AnalyzeCommand
 {

@@ -292,6 +292,54 @@ public sealed class AiConverterTests : IDisposable
         Assert.DoesNotContain("did not convert it either", notAsked.Project.Report.ToMarkdown());
     }
 
+    // ----- Checks for every request -----
+
+    private const string Common = "Every request in the collection";
+
+    [Fact]
+    public async Task Collection_script_is_asked_about_once_and_counted_for_every_request()
+    {
+        _service.Reply(Common, Json([new("Common", Good)]));
+
+        var result = await ConvertAsync(suite: CommonSuite());
+
+        Assert.Single(_service.Prompts);
+        Assert.Equal(3, result.Project.AiCheckCount);
+        Assert.Equal(0, result.Project.UnconvertedCheckCount);
+        Assert.Equal(0, result.Project.TodoCount);
+        Assert.Contains("Check(\"Common\", () =>", WrittenCommon());
+        Assert.Equal(3, Written().Split("Assert.Multiple(CommonChecks(response));").Length - 1);
+    }
+
+    [Fact]
+    public async Task Build_error_in_the_common_checks_is_sent_back()
+    {
+        _service.Reply(Common, Json([new("Common", Bad)]));
+        _service.Reply(Common, Json([new("Common", Good)]));
+
+        var result = await ConvertAsync(suite: CommonSuite());
+
+        Assert.Equal(2, _service.Prompts.Count);
+        Assert.Contains("CS0103: Broken. In the line: Broken();", _service.Prompts[^1].User);
+        Assert.Equal(3, result.Project.AiCheckCount);
+    }
+
+    [Fact]
+    public async Task Common_check_that_fails_in_every_test_is_tried_again_and_then_left_as_todo()
+    {
+        _service.Reply(Common, Json([new("Common", "Wrong();")]));
+
+        var result = await ConvertAsync(run: true, suite: CommonSuite());
+
+        // Every test fails, but only because of this check. It is not the API that is down.
+        Assert.Equal(TestRunStatus.Done, result.TestRun);
+        Assert.Equal(new[] { "all", "all" }, _runner.Filters);
+        Assert.Equal(2, _service.Prompts.Count);
+        Assert.Contains("The check \"Common\" failed when it was run: expected 1", _service.Prompts[^1].User);
+        Assert.Equal(3, result.Project.UnconvertedCheckCount);
+        Assert.DoesNotContain("Wrong();", WrittenCommon());
+    }
+
     // ----- Secrets -----
 
     [Fact]
@@ -314,6 +362,13 @@ public sealed class AiConverterTests : IDisposable
     private string Written() => File.ReadAllText(Path.Combine(_directory, "FolderTests.cs"));
 
     private string WrittenShared() => File.ReadAllText(Path.Combine(_directory, "Infrastructure", SharedRequestCode.FileName));
+
+    private string WrittenCommon() => File.ReadAllText(Path.Combine(_directory, "Infrastructure", FakeRunner.CommonFile));
+
+    /// <summary>Three requests, and a check for all of them that the rules cannot convert.</summary>
+    private static TestSuite CommonSuite() =>
+        Suite([.. new[] { "A", "B", "C" }.Select(name => Request(name) with { Scripts = TestScripts.None })])
+            with { Scripts = new TestScripts(null, "pm.test(\"Common\", function () { pm.expect(isGood()).to.be.true; });") };
 
     /// <summary>"Get" needs the id from "Create", whose pre-request script the rules cannot convert.</summary>
     private static TestSuite SharedSuite(params TestRequest[] more) => Suite(
@@ -370,6 +425,8 @@ public sealed class AiConverterTests : IDisposable
     /// <summary>"Broken();" does not compile, and a check with "Wrong" fails.</summary>
     private sealed class FakeRunner : IProjectRunner
     {
+        public const string CommonFile = "ApiTestBase.CommonChecks.cs";
+
         public int Builds { get; private set; }
 
         public int Runs => Filters.Count;
@@ -390,13 +447,18 @@ public sealed class AiConverterTests : IDisposable
             }
 
             var errors = ErrorsIn("FolderTests.cs", code);
-            var shared = Path.Combine(directory, "Infrastructure", SharedRequestCode.FileName);
-            if (File.Exists(shared))
+            foreach (var file in new[] { SharedRequestCode.FileName, CommonFile })
             {
-                errors.AddRange(ErrorsIn(SharedRequestCode.FileName, await File.ReadAllTextAsync(shared, cancellationToken)));
+                errors.AddRange(ErrorsIn(file, ReadIfExists(directory, file)));
             }
 
             return new BuildResult(errors.Count == 0, errors);
+        }
+
+        private static string ReadIfExists(string directory, string file)
+        {
+            var path = Path.Combine(directory, "Infrastructure", file);
+            return File.Exists(path) ? File.ReadAllText(path) : "";
         }
 
         private static List<BuildError> ErrorsIn(string file, string code) =>
@@ -410,6 +472,11 @@ public sealed class AiConverterTests : IDisposable
         {
             Filters.Add(tests is null ? "all" : string.Join("|", tests));
             var code = await File.ReadAllTextAsync(Path.Combine(directory, "FolderTests.cs"), cancellationToken);
+            if (ReadIfExists(directory, CommonFile).Contains("            Wrong();", StringComparison.Ordinal))
+            {
+                return new[] { "A", "B", "C" }.Select(name => new TestOutcome($"Suite.Tests.FolderTests.{name}", false, "Common: expected 1")).ToList();
+            }
+
             return new[] { "A", "B", "C" }
                 .Select(name => (Id: $"FolderTests.{name}", Name: name, Wrong: code.Contains(name == "A" ? "Wrong(" : $"Wrong{name}(", StringComparison.Ordinal)))
                 .Where(test => tests is null || tests.Contains(test.Id))

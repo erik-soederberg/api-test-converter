@@ -69,8 +69,8 @@ public sealed class AiConverter(IAiService service, IProjectRunner runner)
             else if (runTests && inserted.Any(a => !a.HasRun))
             {
                 // The first run is of all tests, to see that the API answers. After that only new answers are run,
-                // to not send more requests than needed.
-                var tests = run == TestRunStatus.Done ? inserted.Where(a => !a.HasRun).Select(a => a.Task.Id).ToList() : null;
+                // to not send more requests than needed. An answer that is a part of every test needs them all.
+                var tests = run == TestRunStatus.Done && inserted.All(a => a.HasRun || !a.Task.RunsInEveryTest) ? inserted.Where(a => !a.HasRun).Select(a => a.Task.Id).ToList() : null;
                 await RunAsync(tests).ConfigureAwait(false);
             }
 
@@ -158,7 +158,8 @@ public sealed class AiConverter(IAiService service, IProjectRunner runner)
             var outcomes = await runner.TestAsync(directory, tests, cancellationToken).ConfigureAwait(false);
 
             // If everything fails, the API is not running or a secret is missing. That says nothing about the answers.
-            if (tests is null && !outcomes.Any(o => o.Passed))
+            // The exception is a check that is a part of every test, when it is the only one that failed in a test.
+            if (tests is null && !outcomes.Any(o => o.Passed || inserted.Any(a => a.IsOnlyFailureIn(o))))
             {
                 return;
             }
@@ -166,7 +167,11 @@ public sealed class AiConverter(IAiService service, IProjectRunner runner)
             run = TestRunStatus.Done;
             foreach (var attempt in inserted)
             {
-                if (outcomes.FirstOrDefault(o => o.Name.EndsWith("." + attempt.Task.Id, StringComparison.Ordinal)) is { } outcome)
+                if (attempt.Task.RunsInEveryTest)
+                {
+                    attempt.Ran(outcomes.FirstOrDefault(attempt.HasFailureIn) ?? new TestOutcome(attempt.Task.Id, true, ""), secrets);
+                }
+                else if (outcomes.FirstOrDefault(o => o.Name.EndsWith("." + attempt.Task.Id, StringComparison.Ordinal)) is { } outcome)
                 {
                     attempt.Ran(outcome, secrets);
                 }

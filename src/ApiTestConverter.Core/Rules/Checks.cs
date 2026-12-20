@@ -33,7 +33,10 @@ public sealed record HandledStatement(string Variable, string Source);
 /// <summary>A Postman check (<c>pm.test</c>) with all its assertions. Becomes one entry in <c>Assert.Multiple</c>.</summary>
 /// <param name="Name">The name given to <c>pm.test</c>.</param>
 /// <param name="Assertions">The assertions in the check, in source order.</param>
-public sealed record Check(string Name, IReadOnlyList<Assertion> Assertions);
+/// <param name="NameHasVariables">
+/// Whether the name was computed from variables. They are then written as <c>{{name}}</c> in <paramref name="Name"/>.
+/// </param>
+public sealed record Check(string Name, IReadOnlyList<Assertion> Assertions, bool NameHasVariables = false);
 
 /// <summary>
 /// One assertion on the response. The model is neutral: it says what is checked, not how,
@@ -58,6 +61,9 @@ public sealed record HeaderContains(string Name, string Value) : Assertion;
 
 /// <summary>The response came in less than <paramref name="Milliseconds"/>.</summary>
 public sealed record ResponseTimeBelow(double Milliseconds) : Assertion;
+
+/// <summary>The response came in less time than the number of milliseconds in the variable.</summary>
+public sealed record ResponseTimeBelowVariable(string Variable) : Assertion;
 
 /// <summary>The JSON value at <paramref name="Path"/> equals <paramref name="ExpectedJson"/>, compared by content.</summary>
 public sealed record JsonEquals(JsonPath Path, string ExpectedJson) : Assertion;

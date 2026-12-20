@@ -1,3 +1,4 @@
+using System.Text;
 using Acornima;
 using Acornima.Ast;
 
@@ -174,7 +175,7 @@ public static class ScriptConverter
         // pm.test("name", function () { ... }) or pm.test("name", () => ...)
         if (expression is CallExpression { Arguments.Count: 2 } test
             && test.Callee is MemberExpression { Computed: false, Object: Identifier { Name: "pm" }, Property: Identifier { Name: "test" } }
-            && JsonLiteral.String(test.Arguments[0]) is { } name)
+            && CheckName(test.Arguments[0], aliases) is var (name, hasVariables))
         {
             var assertions = test.Arguments[1] switch
             {
@@ -185,7 +186,7 @@ public static class ScriptConverter
                 _ => null,
             };
 
-            return assertions is { Count: > 0 } ? new Check(name, assertions) : null;
+            return assertions is { Count: > 0 } ? new Check(name, assertions, hasVariables) : null;
         }
 
         // tests["name"] = condition;  (legacy syntax)
@@ -201,6 +202,43 @@ public static class ScriptConverter
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The name of a check: a constant, or a template such as <c>`Faster than ${max} ms`</c> where every value is a
+    /// Postman variable. Those are written as <c>{{max}}</c>, which the generated project replaces as Postman does.
+    /// </summary>
+    private static (string Name, bool HasVariables)? CheckName(Expression expression, Aliases aliases)
+    {
+        if (JsonLiteral.String(expression) is { } constant)
+        {
+            return (constant, false);
+        }
+
+        if (expression is not TemplateLiteral template)
+        {
+            return null;
+        }
+
+        var name = new StringBuilder();
+        for (var i = 0; i < template.Quasis.Count; i++)
+        {
+            name.Append(template.Quasis[i].Value.Cooked);
+            if (i < template.Expressions.Count)
+            {
+                var value = template.Expressions[i];
+                var variable = aliases.NumberVariable(value)
+                    ?? (VariableRules.GetCall(value) is { } read && !aliases.ChangedVariables.Contains(read) ? read : null);
+                if (variable is null)
+                {
+                    return null;
+                }
+
+                name.Append("{{").Append(variable).Append("}}");
+            }
+        }
+
+        return (name.ToString(), template.Expressions.Count > 0);
     }
 
     /// <summary>The assertions in the body of a <c>pm.test</c>, or <see langword="null"/> if any statement is not recognized.</summary>

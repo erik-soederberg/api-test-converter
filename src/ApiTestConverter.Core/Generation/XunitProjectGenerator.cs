@@ -54,11 +54,12 @@ public sealed class XunitProjectGenerator
         var flow = VariableFlow.Analyze(suite, tokenSource);
         var requestSetup = new RequestSetupCode(suite, flow, auth);
         var sharedRequests = new SharedRequestsBuilder(projectName, requestSetup, flow, secrets);
+        var common = new CommonChecksBuilder(projectName, suite, secrets, aiOutcomes);
 
         foreach (var group in suite.Groups)
         {
             var className = CSharpNames.Unique(CSharpNames.ClassName(group.Name), classNames);
-            var builder = new TestClassBuilder(projectName, className, suite, group, requestSetup, flow, tokenSource, secrets, aiOutcomes);
+            var builder = new TestClassBuilder(projectName, className, suite, group, requestSetup, flow, tokenSource, common, secrets, aiOutcomes);
 
             testClasses.Add(new GeneratedFile($"{className}.cs", builder.Build()));
             testCount += builder.TestCount;
@@ -69,7 +70,7 @@ public sealed class XunitProjectGenerator
 
         var initialize = InitializeMethod(suite, tokenSource, requestSetup, secrets);
         var sharedRequestsFile = sharedRequests.Build(SharedSetups(aiTasks, requestSetup, aiOutcomes));
-        todoCount += initialize.TodoCount + sharedRequests.TodoCount;
+        todoCount += initialize.TodoCount + sharedRequests.TodoCount + common.TodoCount;
 
         var secretKeys = SecretKeys(suite, environments, auth);
         var secretEnvironmentVariables = secretKeys.Select(EnvironmentVariableName).ToList();
@@ -103,6 +104,11 @@ public sealed class XunitProjectGenerator
         files.Add(Infrastructure("ApiCollection", projectName, Template(InfrastructureTemplates.ApiCollection)));
         files.Add(Infrastructure("SourceOrderer", projectName, Template(InfrastructureTemplates.SourceOrderer)));
         files.Add(Infrastructure("ApiTestBase", projectName, Template(InfrastructureTemplates.ApiTestBase)));
+        if (common.Source is not null)
+        {
+            files.Add(new GeneratedFile($"Infrastructure/{CommonChecksBuilder.FileName}", common.Source));
+        }
+
         files.Add(Infrastructure("ApiResponse", projectName, Template(InfrastructureTemplates.ApiResponse)));
         files.Add(Infrastructure("ResponseAssert", projectName, Template(InfrastructureTemplates.ResponseAssert)));
         files.Add(Infrastructure("JsonAssert", projectName, Template(InfrastructureTemplates.JsonAssert)));
@@ -123,7 +129,10 @@ public sealed class XunitProjectGenerator
             tokenSource?.Request.Name,
             flow.Producers.Select(request => request.Name).ToList(),
             report,
-            aiTasks.Select(t => t.Task with { Shared = sharedRequests.MethodFor(t.Request) }).ToList());
+            [
+                .. common.AiTask is null ? [] : new[] { common.AiTask },
+                .. aiTasks.Select(t => t.Task with { Shared = sharedRequests.MethodFor(t.Request) }),
+            ]);
     }
 
     /// <summary>The AI's setup code for requests that the fixture sends. It belongs there and not in the test.</summary>

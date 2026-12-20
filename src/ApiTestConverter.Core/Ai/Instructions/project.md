@@ -45,7 +45,8 @@ whole value. An assertion fails with a clear message if the path does not exist.
 - `JsonAssert.TextAt(response.Json, "name")` gives the value as a string.
 - `ResponseAssert.IsSuccess(response)`, `ResponseAssert.HasHeader("Name", response)`,
   `ResponseAssert.HeaderEquals("Name", "value", response)`,
-  `ResponseAssert.HeaderContains("Name", "value", response)`, `ResponseAssert.TimeBelow(500, response)`
+  `ResponseAssert.HeaderContains("Name", "value", response)`, `ResponseAssert.TimeBelow(500, response)`,
+  `ResponseAssert.TimeBelowVariable("maxTime", response)`
 - `TextAssert.Equal("expected", response.Text)` ignores the kind of line breaks.
 - The normal xUnit assertions, such as `Assert.True`, `Assert.All` and `Assert.Contains`.
 

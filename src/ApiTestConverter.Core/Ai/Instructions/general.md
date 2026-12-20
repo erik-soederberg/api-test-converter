@@ -31,6 +31,8 @@ The answer is a JSON object. Use an empty string or an empty list for what is no
 - `checks`: one entry for each converted `pm.test`. `name` is the name in Postman. `body` is the C#
   statements of the check. They are placed in an `Action` in `Assert.Multiple`, after the response has been
   read, so they may not use `await` or `return` a value.
+  If the `generated_test` is the method `CommonChecks`, the script belongs to the whole collection. The checks
+  are then placed in the array that it returns, and run for every response.
 - `helpers`: static local functions that the checks need, for example a JavaScript function that the script
   declares. They are placed last in the test method. They cannot use `response` directly, so pass what they need.
 - `notConverted`: `source` is the name of the `pm.test`, or the statement if it is not a check. `reason` is

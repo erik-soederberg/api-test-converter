@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using ApiTestConverter.Core.Ai;
+using ApiTestConverter.Core.Generation;
 using ApiTestConverter.Core.Model;
 using ApiTestConverter.Core.Rules;
 
@@ -17,29 +18,36 @@ internal sealed partial class RequestReporter(TestSuite suite, TestGroup group, 
     /// <param name="unconverted">Checks that are left as TODO.</param>
     /// <param name="leftovers">What is left of the test scripts.</param>
     /// <param name="ai">What became of the AI task, if there was one.</param>
+    /// <param name="common">The checks for every request. They are counted here too, because they run for this request.</param>
     public RequestReport Report(
         TestRequest request,
         IReadOnlyList<Check> checks,
         IReadOnlyList<UnconvertedCheck> unconverted,
         IReadOnlyList<string?> leftovers,
-        AiOutcome? ai)
-    {
-        var suffix = ai is { Replied: true } ? NotByAi : "";
-
-        var checkReports = checks.Select(check => new CheckReport(secrets.Apply(check.Name), ConvertedBy.Rules))
-            .Concat((ai?.Answer?.Checks ?? []).Select(check => new CheckReport(secrets.Apply(check.Name), ConvertedBy.Ai)))
-            .Concat(unconverted.Select(check => new CheckReport(
-                check.Name is null ? "(name computed by the script)" : secrets.Apply(check.Name),
-                ConvertedBy.Nothing,
-                check.Reason + suffix)));
-
-        return new RequestReport(
+        AiOutcome? ai,
+        CommonChecksBuilder common) => new(
             secrets.Apply(group.Name),
             secrets.Apply(request.Name),
-            checkReports.ToList(),
-            OtherTodos(request, unconverted, leftovers, ai, suffix),
+            [.. common.Reports, .. Checks(checks, unconverted, ai, secrets)],
+            OtherTodos(request, unconverted, [common.Remaining, .. leftovers], ai, Suffix(ai)),
             Warnings(request));
-    }
+
+    /// <summary>The checks of one script: converted by the rules, by the AI, or left as TODO.</summary>
+    public static IReadOnlyList<CheckReport> Checks(
+        IReadOnlyList<Check> checks,
+        IReadOnlyList<UnconvertedCheck> unconverted,
+        AiOutcome? ai,
+        SecretMask secrets) =>
+        [
+            .. checks.Select(check => new CheckReport(secrets.Apply(check.Name), ConvertedBy.Rules)),
+            .. (ai?.Answer?.Checks ?? []).Select(check => new CheckReport(secrets.Apply(check.Name), ConvertedBy.Ai)),
+            .. unconverted.Select(check => new CheckReport(
+                check.Name is null ? "(name computed by the script)" : secrets.Apply(check.Name),
+                ConvertedBy.Nothing,
+                check.Reason + Suffix(ai))),
+        ];
+
+    private static string Suffix(AiOutcome? ai) => ai is { Replied: true } ? NotByAi : "";
 
     private List<TodoReport> OtherTodos(
         TestRequest request,

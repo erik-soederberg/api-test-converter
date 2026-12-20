@@ -74,6 +74,15 @@ internal sealed class AiAttempt(AiTask task)
         }
     }
 
+    /// <summary>Whether a check from this answer, which is a part of every test, failed in the test.</summary>
+    public bool HasFailureIn(TestOutcome outcome) => FailedIn(outcome, (message, name) => message.Contains(name, StringComparison.Ordinal));
+
+    /// <summary>Whether such a check was the only one that failed. The message then starts with its name.</summary>
+    public bool IsOnlyFailureIn(TestOutcome outcome) => FailedIn(outcome, (message, name) => message.TrimStart().StartsWith(name, StringComparison.Ordinal));
+
+    private bool FailedIn(TestOutcome outcome, Func<string, string, bool> matches) =>
+        Task.RunsInEveryTest && !outcome.Passed && Answer is not null && Answer.Checks.Any(check => matches(outcome.Message, check.Name + ": "));
+
     /// <summary>Connects a failed test to the checks from the AI, by the name that each message starts with.</summary>
     public void Ran(TestOutcome outcome, SecretMask secrets)
     {

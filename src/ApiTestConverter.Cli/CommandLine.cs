@@ -1,3 +1,4 @@
+using System.Reflection;
 using ApiTestConverter.Core.Ai;
 
 namespace ApiTestConverter.Cli;
@@ -23,6 +24,12 @@ internal static class CommandLine
                 WriteUsage(output);
                 return Success;
 
+            case "--version":
+                // With the commit, so a test result can be traced to the exact code.
+                await output.WriteLineAsync(typeof(CommandLine).Assembly
+                    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion).ConfigureAwait(false);
+                return Success;
+
             case "analyze":
                 return await AnalyzeCommand.RunAsync(args[1..], output, error).ConfigureAwait(false);
 
@@ -41,6 +48,7 @@ internal static class CommandLine
         writer.WriteLine("Usage:");
         writer.WriteLine("  apitest-convert analyze <collection.json>            Shows what the rules can convert. Writes no files");
         writer.WriteLine("  apitest-convert convert <collection.json> [options]  Converts the collection into an xUnit project");
+        writer.WriteLine("  apitest-convert --version                            Shows the version");
         writer.WriteLine();
         writer.WriteLine("Options for convert:");
         writer.WriteLine("  -e, --environment <file>  Postman environment; repeat for more. The first is the default");

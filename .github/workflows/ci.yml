@@ -27,6 +27,7 @@ jobs:
           global-json-file: global.json
       - run: npm install --global newman@6.2.3
       - run: bash tests/e2e/run.sh
+      - run: bash tests/e2e/package.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:

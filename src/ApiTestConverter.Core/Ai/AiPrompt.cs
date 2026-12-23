@@ -23,6 +23,7 @@ public sealed record AiPrompt(string System, string User)
         Section(user, "pre_request_script", task.PreRequestScript);
         Section(user, "test_script", task.TestScript);
         Section(user, "generated_test", task.TestCode);
+        Section(user, "schema_variables", string.Join("\n", (task.Schemas ?? new Dictionary<string, string>()).Select(s => $"{s.Key} = {s.Value}")));
         if (task.PreRequestScript is not null)
         {
             Section(user, "fixture_method", task.Shared?.Code);

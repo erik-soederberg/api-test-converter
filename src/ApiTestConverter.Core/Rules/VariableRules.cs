@@ -70,6 +70,31 @@ internal static class VariableRules
         return [.. saved.Values];
     }
 
+    /// <summary>
+    /// Variables that a script reads as JSON, as in <c>JSON.parse(pm.collectionVariables.get("schema"))</c>,
+    /// with the scope: collectionVariables, environment, globals or variables.
+    /// </summary>
+    public static IReadOnlyList<(string Scope, string Name)> ParsedAsJson(string? script) =>
+        Parse(script) is { } ast
+            ? SelfAndDescendants(ast)
+                .Select(node => node is CallExpression { Arguments: [CallExpression read] } parse
+                    && parse.Callee is MemberExpression { Computed: false, Object: Identifier { Name: "JSON" }, Property: Identifier { Name: "parse" } }
+                    && GetCall(read) is { } name
+                        ? (Scope(read.Callee), name)
+                        : default)
+                .Where(found => found.name is not null)
+                .Select(found => (found.Item1, found.name!))
+                .Distinct()
+                .ToList()
+            : [];
+
+    private static string Scope(Expression callee) => callee switch
+    {
+        MemberExpression { Object: MemberExpression { Property: Identifier scope } } => scope.Name,
+        MemberExpression { Property: Identifier { Name: "getGlobalVariable" } } => "globals",
+        _ => "environment",
+    };
+
     /// <summary>Names of all variables that are set anywhere in <paramref name="ast"/>.</summary>
     public static HashSet<string> ChangedIn(Node ast) =>
         SelfAndDescendants(ast)

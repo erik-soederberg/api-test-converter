@@ -90,6 +90,37 @@ public partial class AiPromptTests
         Assert.Contains("check(\"{{apiKey}}\")", prompt.User);
     }
 
+    // ----- Schemas in variables -----
+
+    [Theory]
+    [InlineData("pm.collectionVariables.get(\"schema\")", "{\"type\":\"object\",\"required\":[\"id\"]}", false, true)]
+    [InlineData("pm.variables.get(\"schema\")", "{\"properties\":{\"id\":{\"type\":\"integer\"}}}", false, true)]
+    [InlineData("pm.collectionVariables.get(\"schema\")", "{\"type\":\"object\"}", true, false)]
+    [InlineData("pm.collectionVariables.get(\"schema\")", "{\"name\":\"Anna\"}", false, false)]
+    [InlineData("pm.collectionVariables.get(\"schema\")", "not json", false, false)]
+    public void Only_a_schema_that_is_not_secret_is_sent_with_the_script(string read, string value, bool secret, bool sent)
+    {
+        var request = new TestRequest("A", "GET", "/", [], null, TestAuth.None, new TestScripts(null, $"pm.test(\"Schema\", () => pm.response.to.have.jsonSchema(JSON.parse({read})));"));
+        var suite = new TestSuite("Suite", [new TestGroup("Folder", [request], TestScripts.None)], [new TestVariable("schema", value, secret)], TestScripts.None);
+
+        var task = Assert.Single(new XunitProjectGenerator().Generate(suite).AiTasks);
+        var prompt = AiPrompt.For(task, SecretMask.For(suite, [])).User;
+
+        Assert.Equal(sent, prompt.Contains($"<schema_variables>\nschema = {value}\n</schema_variables>", StringComparison.Ordinal));
+        Assert.Equal(sent, prompt.Contains("<schema_variables>", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_variable_that_is_only_read_is_not_sent()
+    {
+        var request = new TestRequest("A", "GET", "/", [], null, TestAuth.None, new TestScripts(null, "pm.test(\"Name\", () => check(pm.collectionVariables.get(\"schema\")));"));
+        var suite = new TestSuite("Suite", [new TestGroup("Folder", [request], TestScripts.None)], [new TestVariable("schema", "{\"type\":\"object\"}", false)], TestScripts.None);
+
+        var task = Assert.Single(new XunitProjectGenerator().Generate(suite).AiTasks);
+
+        Assert.Null(task.Schemas);
+    }
+
     // ----- The rule files -----
 
     [Fact]

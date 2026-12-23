@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using ApiTestConverter.Core.Ai;
 using ApiTestConverter.Core.Model;
 using ApiTestConverter.Core.Reporting;
@@ -129,10 +130,56 @@ public sealed class XunitProjectGenerator
             tokenSource?.Request.Name,
             flow.Producers.Select(request => request.Name).ToList(),
             report,
-            [
-                .. common.AiTask is null ? [] : new[] { common.AiTask },
-                .. aiTasks.Select(t => t.Task with { Shared = sharedRequests.MethodFor(t.Request) }),
-            ]);
+            new[] { common.AiTask }.OfType<AiTask>()
+                .Concat(aiTasks.Select(t => t.Task with { Shared = sharedRequests.MethodFor(t.Request) }))
+                    .Select(task => task with { Schemas = Schemas(task, suite, environments) })
+                .ToList());
+    }
+
+    /// <summary>
+    /// The JSON schemas that the scripts of a task read from variables. The value is only sent to the AI when it is a
+    /// schema and the variable is not secret: it then describes the response and holds no test data.
+    /// </summary>
+    private static Dictionary<string, string>? Schemas(AiTask task, TestSuite suite, IReadOnlyList<TestEnvironment> environments)
+    {
+        var all = suite.Variables.Concat(environments.SelectMany(e => e.Variables)).ToList();
+        var environment = environments.FirstOrDefault()?.Variables ?? [];
+
+        var schemas = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (scope, name) in VariableRules.ParsedAsJson(task.TestScript).Concat(VariableRules.ParsedAsJson(task.PreRequestScript)))
+        {
+            // As in Postman: pm.variables finds the environment before the collection.
+            var value = scope switch
+            {
+                "collectionVariables" => Last(suite.Variables, name),
+                "variables" => Last(environment, name) ?? Last(suite.Variables, name),
+                "environment" => Last(environment, name),
+                _ => null,
+            };
+
+            if (value is not null && IsSchema(value) && !all.Any(v => v.Key == name && v.IsSecret))
+            {
+                schemas[name] = value;
+            }
+        }
+
+        return schemas.Count == 0 ? null : schemas;
+
+        static string? Last(IEnumerable<TestVariable> variables, string name) => variables.LastOrDefault(v => v.Key == name)?.Value;
+    }
+
+    private static bool IsSchema(string value)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(value);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && new[] { "$schema", "type", "properties", "items" }.Any(keyword => document.RootElement.TryGetProperty(keyword, out _));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>The AI's setup code for requests that the fixture sends. It belongs there and not in the test.</summary>

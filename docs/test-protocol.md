@@ -122,7 +122,7 @@ One row for each problem, also for small ones such as an unclear sentence.
 | 7 | A | 7 | Nothing was shown for almost seven minutes while the AI worked | To see how far it has come | tool | |
 | 8 | A | 7 | The pre-request script of a request that is sent once by the fixture is never sent to the AI. The tests that need it fail | The AI converts it | tool | Next version |
 | 9 | A | 7 | The report says "The AI did not convert it either" about that script, but the AI was never asked | The real reason | tool | Next version |
-| 10 | A | 7 | The AI is not given the value of a variable that holds a JSON schema, so 4 checks are left | The schema is sent with the script | tool | |
+| 10 | A | 7 | The AI is not given the value of a variable that holds a JSON schema, so 4 checks are left | The schema is sent with the script | tool | Next version |
 | 11 | A | 7 | The AI cannot convert a check whose name is computed, so the same check is left 15 times | The check is converted once, for all requests | tool | Next version |
 | 12 | A | After the fix of 8 | The API answers 418 to `Create Booking`. Postman sends `Accept: */*` with every request, and the generated project does not | The requests work as in Postman | tool | Next version |
 

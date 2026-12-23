@@ -118,7 +118,8 @@ const schema = {
 pm.test("Order matches schema", function () { pm.response.to.have.jsonSchema(schema); });
 ```
 
-There is no schema library. Write the schema as assertions. A property that is not in `required` is only
+There is no schema library. Write the schema as assertions. If the script reads the schema from a variable,
+its value is in `schema_variables`: write the assertions from that value. A property that is not in `required` is only
 checked if it exists.
 
 ```csharp

@@ -91,7 +91,8 @@ variables first, and only use it against an API where the requests may be sent.
 Code from the AI is marked with `// Converted by AI. Review it against the Postman script.` Read it before you trust it.
 
 **What is sent to the AI:** the scripts that were not converted, and the generated test. Credentials that the tool
-recognizes are masked, but other test data, such as names, is not. With `--run`, parts of the API's responses can be
+recognizes are masked, but other test data, such as names, is not. Values of variables are not sent, except a JSON
+schema that a script reads from a variable that is not secret. With `--run`, parts of the API's responses can be
 sent too. Do not use AI if the collection holds data that must not leave your organization.
 
 ### Options for convert

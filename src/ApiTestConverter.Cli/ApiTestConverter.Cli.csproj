@@ -17,7 +17,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>apitest-converter</ToolCommandName>
     <PackageId>ApiTestConverter</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Description>Converts Postman collections into an xUnit project in C#.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageOutputPath>$(MSBuildThisFileDirectory)../../artifacts/package</PackageOutputPath>

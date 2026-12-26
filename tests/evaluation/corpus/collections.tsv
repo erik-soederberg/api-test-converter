@@ -1,0 +1,101 @@
+id	repository	path	blob	server	requests	checks
+001	ritik7here/backend-capstone	postman_collection.json	746a4aa88ab5cf77b5f9e0017f47499dab28bd10		18	19
+002	pedrofelipeot/sistema-condominio	postman/sistema-condominio.postman_collection.json	bdf94981ca1f2bdf5940c88b28a12ab3dc3caf4f		52	97
+003	NgocThinh2004/JiraLite_Microservice	docs/api-specs/identity-service.postman_collection.json	863b749087c2c8a2a8a7da3838c6bcb8a84cb986		17	16
+004	cardano-foundation/cardano-rosetta-java	postmanTests/rosetta-java.postman_collection.json	8aa09dcd533446b1f2e901a2e117d3fb7314e49f		49	162
+005	juankarlitos/reto-springboot-tema2	SupportTicketsService_Tema2_Reto.postman_collection.json	0a234339725f78b71cb90c0d7c75d127a13629bf		7	5
+006	muety/anchr	testing/Anchr.postman_collection.json	1183947c0ea5021e7c663499168092e155031949		12	19
+007	AVEVA/sample-adh-authentication_client_credentials_simple-postman	postman_collection.json	26fe972850020814c0cb9f26363e211e045fc423	uswe.datahub.connect.aveva.com	5	5
+008	Benevanio/kibana-nodejs-logging-lab	Log-Lab.postman_collection.json	5101f11e81b624c8f2a67634e58de5abc6307391		6	8
+009	levi2000948/api-shoppe-clone	Ecommerce.postman_collection.json	239d6997af90e5fb715f2a259fe2e06e9f073bea		34	1
+010	egovernments/DIGIT-Works	backend/contracts/Contract_Service_Postman_Scripts.postman_collection.json	c2ffa5d9712ef8caabffaeeeba9602edde86e2f2		39	91
+011	Rye123/esc-transferconnect	transfer-connect/tests/TransferConnect.postman_collection.json	c9b67cac35a3a896640484c2736ff76084f813de		17	17
+012	RSNA/RadElement	RadElement.postman_collection.json	458529ec8930fa3d6b3f88daccf58fc38c10b5f7		17	74
+013	SimplifyNet/Simplify.Web	postman/SampleApp.Api.postman_collection.json	3ef0d2c1541ecc6f36a09314f7aa25edbde35e16		3	3
+014	PacktPublishing/Modern-JavaScript-Web-Development-Cookbook	Chapter05/postman_collection.json	a517cb4722be0bbd260a83a4adfaa0d4f39036d5		5	12
+015	asjad3/vyro-thon	docs/grabpic.postman_collection.json	cd8c16cb594c0abd59510dab9a9dacc5467503b3		6	2
+016	orion-belt-dev/orion-belt	docs/API/postman_collection.json	2b29a1accc5af91f41879e3c29bc59c4fe97f535		38	43
+017	MikeForde/mern-azure	IPS MERN API.postman_collection.json	135f344092dab95368b9937f0810a172c3963031		56	56
+018	Lixcy-hy/tsAuthServer	postman_collection.json	bd15e47bf7849e89fbe786d2895aab56ab44ba17		14	14
+019	MateWagner/warehouse-microservices	postman/Admin auth-context.postman_collection.json	2b30cf6061849ccadd7f02c1d9c2e44bfa3ec90b		29	27
+020	akshat-chore/nodejs-typescript-api-testing	docs/Tasks.postman_collection.json	f0d72b5c74394f315c35e530c1e8d574460982f7		12	3
+021	bhagyeshrathi07/employee-management-system	postman_collection.json	b5de730052ba303b12fe9d421b675e0365f3f53e		16	34
+022	XeroAPI/xero-postman-oauth2	Xero OAuth 2.0.postman_collection.json	b4c531cee942c6d75f030c62b500b80970e7762a	api.xero.com	4	3
+023	MakeMoneyOnly/Meqenet	backend/docs/postman/Meqenet-API-Collection.postman_collection.json	6682d53d861603b989a3b402ba9632738276364f	api.meqenet.et	19	8
+024	vlopser/CC	MiniFaaS.postman_collection.json	cc59151fc5994d6f5b488afb7543e5c8654f08ff		6	21
+025	JapneetSachdeva1/PostmanAPITestingFramework	Users.postman_collection.json	04add3fdbaf8cc456c3ed75fbd88bfc1af145de8		8	9
+026	CesarChavezNava/plate-id	Plate-ID.postman_collection.json	ee5c7fee15a164357abdd79d09e00f5fd0cf66ed		3	1
+027	Cristhianepcc/conecta-unsa	docs/postman/integraciones.postman_collection.json	6b39d56cd5cd6d8c8821337ec5d6384097b6a181		5	10
+028	NguyenDinhHao1709/ecommerce-microservices	postman_collection.json	bd32acfc3bd6aeffb2bd198f8df8fab4edb42b87		25	36
+029	breinergonza/devops_taller_2	postman_collection.json	b069f5f75cf865329e51d9956383634a89a08450	blacklist-alb-1329342580.us-east-1.elb.amazonaws.com	13	26
+030	nitin-pr/subledger-saas-billing	postman/SubLedger.postman_collection.json	cdd7ed00ac6ef6aba2505a438bf6a657bdcfb582	127.0.0.1:8000	26	42
+031	MartinRixham/AsynchronousDatabase	api/asyncdb.postman_collection.json	a2378ee5f891e922ab425ab923626d9693ec4e95		91	125
+032	topcoder-archive/member-api	docs/member-api.postman_collection.json	f26f8816c643ff149c6fed9ac68160936bc50b73		119	116
+033	Kot-Zakhar/item_tracking_app_backend	item_tracking_app_backend.postman_collection.json	7f18a24ecac74395c24158be0395d76cc38a2c63		32	1
+034	gowthusaidatta/Multi-Tenant-SaaS-Platform	docs/Postman_Collection.json	2752e6c01e7a5a60f6c03f849749fb795ae42913		5	4
+035	taruntarun8010-star/flask-waf	postman_collection.json	14b6bb6949701079dc70ff8e576ef3bb66bc8f84	127.0.0.1:5000	7	17
+036	jdeneux/ServiceTemplate	postman_collection.json	58e5ffc7cfeeed47c1acec9d5ceb5968b126dfab		13	14
+037	LionessCub807/TCSS-460-WebAPI	tests/Retrieve Book by Year.postman_collection.json	0a9b7f232ae949fe5c3c97eb630533bebf579ffb		5	10
+038	MSA-SA-OTUS/architecture-labs	jwt-auth/token auth.postman_collection.json	4d44e0b3fd6738ebb7a84b0e086adaecd52112c1	arch.homework	3	3
+039	RakeshGanapathy/enterprise-rag-assistant	rag_api.postman_collection.json	619def6337bf1feccd6a6926f82c40c09117c7d3		19	23
+040	angelogp27/rem-frontend	contexto/05_POSTMAN_COLLECTION.json	18eeb96c1880b2ae44e315b18e8b5bed04ff79f7		32	64
+041	entando-ps/cds	opt/postman_collection.json	e270c924a418a0eb1d9dc09ea7a6847944ffc621		71	71
+042	vitorferrr/PI4-back	postman/PI4-back.postman_collection.json	5a3dc12f9fa847f587759835fd73d2bb84b58376	pi4-back-one.vercel.app	56	56
+043	bvuz/Django-Multi-Tenant-SaaS-Starter-Template	postman_collection.json	d0a64b17cc1496a44ec4b982469189dd8be8472e	school1.localhost:8000	18	23
+044	PhilipeEfrain/Anamnese-Backend	postman_collection.json	c852872baa5f4fb3323c4a92ba910a13f16c9024		10	4
+045	RutamBhagat/taskflow-rutam-bhagat	taskflow.postman_collection.json	3e2e80f2da22fba7d9a862b4ccb999ed9fe2f9cc		13	24
+046	202201638/Graduation_project_Fully_team_2026	Backend/Postman_Collection.json	c7fe079ba1b7122ca56c6abd91e8516005130fed		18	32
+047	SwiftCommerce/ProductManager	Product Manager.postman_collection.json	1efdf60e60fd77ed6f535a770419dd9e50416961		36	14
+048	ananyo141/video-sharing-platform	postman_collection.json	edca82f118ed99b9f17ea16d6fd56cde5c36947c		28	15
+049	microcks/api-lifecycle	beer-catalog-demo/api-contracts/Beer Catalog API.postman_collection.json	88afdbf89c4b1df6d477556cfc612ace3049fe40		3	3
+050	Hoan06/Qivora_AI	Backend/Qivora.postman_collection.json	5ec796a0778c5f1b75256fa1e12f49e2716d0a18		21	34
+051	jcv-dev/spotter	postman_collection.json	5fd748a7254d362fb53e76cafcde4a303e401ee2		8	27
+052	lwazi71/Web_API_Phase2_TCSS460	tests/POST New Book.postman_collection.json	4d034c8fabd6423e55e5290fd1810f62275a9070		4	10
+053	dancaps/pizza-rest-service	api/Pizza.postman_collection.json	ea41c2fa6584f45b1cd89c6f8456cdc5b25f0f75		3	3
+054	availablenick/getren	postman_collection.json	eb82bd3a71ebf0c082f95fc753a8401fd3eab8cb		45	49
+055	edueevaristo/reforma-tributaria-api	postman/emissao-nfe.postman_collection.json	d44ef3d764899c6a5d4cbf85355e50a967f1b8c2		10	22
+056	Code-with-VictoryMan/LOST---FOUND-WEBSITE-	postman_collection.json	87b65f4fde1168a5b59c7985f8626c5bf15859e5		18	25
+057	3JOTEAM/dropshop	dropshop-integration-test.postman_collection.json	dc9b80fe8519f3068c366b1a825b727870459dc2		73	73
+058	bygui86/go-reverse-proxy	postman/postman_collection.json	7957bb6f61edaf1f66009f4a6ada969763860ad3		7	6
+059	rishabhverma17/HyperCache	HyperCache.postman_collection.json	b006319404d641fcad442544969336c02bc9f799		67	171
+060	OrhanErgun-net/CCIE-EI-AUTOMATION	Postman/DNA-Center/OE_Cisco_DNAC_APIs.postman_collection.json	f190c632940448314a6e6d63e909eb6db08d5b92		20	17
+061	Gwarion/dotnet-clean-architecture-api	WebApiCore.postman_collection.json	b001f557fa38cb2ce13aa2b8c20794117cdf9359		4	12
+062	BabikovNikita/Postman	Проверка обезличить данные в приемнике.postman_collection.json	66f60ad76242a8e66eb19bc99ba90a7c0dad0876	vstest.labvs.local:8080	6	8
+063	lcontini/twitter_search_api	Twitter-Search-API.postman_collection.json	837ce0bc3495186400bf825100e0c1d6ebf3c7ad		5	5
+064	luqmanbooso/J26-SE-334	c3_postman_collection.json	91b9590f0143d7e5766e8372e89a08e0128b03a5	127.0.0.1:8003	7	14
+065	dqmmpb/rsa-demo	doc/rsa.postman_collection.json	0d08f0e931b6ba885fb2d0be90baab805074b808	baidu.com	7	4
+066	estcast/newman	JsonPlaceHolderTesting.postman_collection.json	befaf125b217eac0f72ce30af87a7cc40c5fa18e	jsonplaceholder.typicode.com	3	5
+067	CiscoDevNet/DNAC-postman	01-DNAC-Sandbox.postman_collection.json	12fa37d5c90b8144e2e166eddb80bc3f4129dc56		72	67
+068	IMS94/chr247.com	docs/chr247.postman_collection.json	3bce09396870f6c580eb86e168d420ca03a333dd		3	3
+069	tertueanhvu/Anhbnb--backend-project	postman/Hotel-Booking.postman_collection.json	a04b309ec481fabde692d1ae01d076694e20f63e		23	24
+070	mdhender/mms	example/twc.postman_collection.json	84e0aec1f2ff470308099bab783ce0e905f17031		11	11
+071	uptrace/go-treemux-realworld-example-app	scripts/Conduit.postman_collection.json	82e3b3eb6c27d6e0cac81b9d256078295712d4b3		31	384
+072	khaydarov/otus-microservices	hw06/otus-hw06.postman_collection.json	ebe7e68e15924d98e0f4b13d549d367258cf09b0		9	6
+073	FattahulAlim/GlucoSafe	postman/GlucoSafe_API.postman_collection.json	bedd6ad6ad3ac46f0f17d1897ddcf96fc7453ee5		28	108
+074	docholypancake/Prova	prova.full.postman_collection.json	0c63815bc7d3033f7236fc445a897e5323bf4aeb		49	71
+075	sachinchaunal/image-search-app	postman_collection.json	99223df97aadbe58d5601872b12843b0ea9541e3		5	17
+076	srinutyson/-shopify-technical-assignment	part-2-product-api/postman/Shopify-Product-Management.postman_collection.json	3c6adbacb7411e2482ff2f82c3c0204212672d3d		3	5
+077	bahmani00/Meetupp	Reactivities.postman_collection.json	85890b3168d1f0a2fbf1025bb4df484b9f3d8a84		74	54
+078	EugeneBeletsky/reqres_api_postman	postman_collection.json	b9d918af6dce393e3b2756498e14fa34980b6bfe	reqres.in	11	32
+079	C4ptainHook/Assets-Monitor	SourceApiDocs/Fintacharts API V1.postman_collection.json	7e918cbd711e00647556d073d488cc7fe80835e7		7	1
+080	SkillsFundingAgency/das-qna-api	src/QnA.postman_collection.json	116b954dd9e911fda6dfbbe7710967c1d676578f		7	7
+081	jiepengwong/Lift-Bros-HEAP	backend/Lift Bro.postman_collection.json	cebeecf589ab49979d9f675ff133058a3f25e6a6		31	31
+082	pgalloEng/dotCMS_evergreen	core/dotcms-postman/src/main/resources/postman/PublishingResource.postman_collection.json	7c4affb5a811ad6f0e69dc773589c681a570b4c6		5	13
+083	inovex/scrumlr.io	server/api.postman_collection.json	fb8b07d101d5d60bb27da19b3f1f73af8df5cfc9		67	163
+084	JeremiahJRRoss/Agent_IoC-Triage_Ross_Moda_26-Summer	postman_collection.json	1ee4f37654456877dc83304e63bae108d077811d		13	53
+085	tecladocode/testing-python-apps	section8/stores-rest-api.postman_collection.json	93afa615f30713800f18cea45b66e5505d19510d		17	39
+086	Dana-Maria04/AvianPulse	tests/postman/AvianPulse.postman_collection.json	add5a2c52e7f3c33fc775c6eeffa56f3be32df57	127.0.0.1:8080	12	19
+087	whole-tale/wt-postman	wholetale.postman_collection.json	e1135352a04b6c304ca31cb8712a4cd9d1b3528a		12	21
+088	europace/api-quickstart	EUROPACE API Calls.postman_collection.json	cbc7c30e3b54a5e5d1e507f126f1653d253f22ac	api.europace.de	92	2
+089	ArnaudBuchholz/training-ui5con18-opa	demos/postman_collection.json	d990d7ddfacb478812ccb54fd9dd62b603afe551		4	13
+090	djval79/careunity-network	server/tests/postman/visits-api.postman_collection.json	d3c4b54a1635212348dafe451f197b50cc8d1162		9	20
+091	florenciabravo/digital-money-house	docs/Digital-Money-House-Sprint-2.postman_collection.json	8e1e937003292cade71ae1c6379e915787beb43c		78	2
+092	Aakash1o1/helpdesk-ai	helpdesk-ai.postman_collection.json	184ea7aeb69b96241da733395a376999db966771		36	36
+093	moonlightaliza/webapi	postman/Marks API.postman_collection.json	6c1ec12fb5bcfcdad9d1cfcd2631557de633a6e9		9	8
+094	Nextia-Intelligence/nextia-learning-labs	C19/snapshots/end-of-m05/postman/ticket-api.postman_collection.json	eb8dab391a6ad9ed206112da13b9b55fcef4e156		8	21
+095	ahmedmohamed24/ecommerce	E-commerce.postman_collection.json	0d73a63f7c29b6c566a0816dfafe798d1bd39637	127.0.0.1	59	42
+096	BotBuilderCommunity/botbuilder-community-tools	directline-postman/Direct Line 3.0.postman_collection.json	b952683e11561a013b6d64b7f3f417e9d223f128	directline.botframework.com	4	1
+097	EbatteSratte/micro-task-template	postman_collection.json	550f04f9a2a12c414a917a9039bd23c9ad9fa6e5		25	51
+098	Vidushi-W/PrimeHealth-microservices	micro-services/postman/PrimeHealth-microservices.postman_collection.json	694683b5b10660478df2f4c7a10609911f1ec29c		16	1
+099	newamericafoundation/digi-OARS	postman/OARS.postman_collection.json	d5a3b10986b4282ffbf709a95462afb9f4a2a843		46	40
+100	Nidlo/fitscan	docs_source/FitScan.postman_collection.json	c7614be61d954a69993743aff058c5b04e130421		14	10

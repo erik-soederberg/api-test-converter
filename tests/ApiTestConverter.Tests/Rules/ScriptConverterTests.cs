@@ -333,6 +333,66 @@ public class ScriptConverterTests
         Assert.Single(conversion.UnconvertedChecks);
     }
 
+    // ----- Checks under if -----
+
+    [Fact]
+    public void Checks_under_if_and_else_get_the_condition_and_its_opposite()
+    {
+        var script = """
+            var is200Response = responseCode.code === 200;
+            if (is200Response) {
+                var responseJSON = JSON.parse(responseBody);
+                tests["Has articles"] = responseJSON.hasOwnProperty("articles");
+                if (responseJSON.articles.length) {
+                    tests["First has title"] = responseJSON.articles[0].hasOwnProperty("title");
+                } else {
+                    tests["Count is 0"] = responseJSON.articlesCount === 0;
+                }
+            }
+            """;
+
+        var conversion = ScriptConverter.Convert(script);
+
+        Condition status = new StatusIs(Relation.Equal, 200);
+        Condition some = new JsonLengthIs(Path("articles"), Relation.Above, 0);
+        Assert.Null(conversion.Remaining);
+        Assert.Equal(
+            new Condition?[] { status, new All([status, some]), new All([status, new Not(some)]) },
+            conversion.Checks.Select(c => c.When));
+    }
+
+    [Theory]
+    [InlineData("pm.response.code >= 400", "status")]
+    [InlineData("json && json.data && json.data.token", "and")]
+    [InlineData("!(environment.isIntegrationTest)", "variable")]
+    [InlineData("pm.response.json().length > 2", "length")]
+    public void Conditions_are_recognized(string condition, string kind)
+    {
+        var script = $"const json = pm.response.json();\nif ({condition}) {{ pm.test(\"Check\", () => pm.response.to.have.status(200)); }}";
+
+        Condition expected = kind switch
+        {
+            "status" => new StatusIs(Relation.AtLeast, 400),
+            "and" => new All([new All([new JsonTruthy(Root), new JsonTruthy(Path("data"))]), new JsonTruthy(Path("data", "token"))]),
+            "variable" => new Not(new VariableTruthy("isIntegrationTest")),
+            _ => new JsonLengthIs(Root, Relation.Above, 2),
+        };
+
+        Assert.Equal(expected, SingleCheck(script).When);
+    }
+
+    [Theory]
+    [InlineData("if (isReady()) { pm.test(\"A\", () => pm.response.to.have.status(200)); }")]
+    [InlineData("if (pm.response.code === 200) { pm.test(\"A\", () => pm.response.to.have.status(200)); console.log(\"done\"); }")]
+    [InlineData("pm.environment.set(\"mode\", \"x\");\nif (pm.environment.get(\"mode\")) { pm.test(\"A\", () => pm.response.to.have.status(200)); }")]
+    public void If_with_an_unknown_condition_or_statement_is_not_converted(string script)
+    {
+        var conversion = ScriptConverter.Convert(script);
+
+        Assert.Empty(conversion.Checks);
+        Assert.Single(conversion.UnconvertedChecks);
+    }
+
     // ----- Variables (D2, D4) -----
 
     [Theory]

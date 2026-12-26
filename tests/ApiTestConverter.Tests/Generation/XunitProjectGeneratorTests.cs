@@ -196,6 +196,33 @@ public class XunitProjectGeneratorTests
     }
 
     [Fact]
+    public void Check_under_if_runs_only_when_the_condition_is_true()
+    {
+        var request = Request("A") with
+        {
+            Scripts = new TestScripts(null, """
+                if (pm.response.code === 200 && pm.response.json().items.length) {
+                    pm.test("Has id", () => pm.expect(pm.response.json().items[0].id).to.exist);
+                }
+                """),
+        };
+
+        var tests = Content(_generator.Generate(Suite(request)), "FolderTests.cs");
+
+        Assert.Contains(
+            """
+                        Check("Has id", () =>
+                        {
+                            if (response.StatusCode == 200 && JsonAssert.LengthOf(response.Json, "items") > 0)
+                            {
+                                JsonAssert.Exists(response.Json, "items", 0, "id");
+                            }
+                        }));
+            """.ReplaceLineEndings("\n"),
+            tests);
+    }
+
+    [Fact]
     public async Task Long_expected_json_is_a_formatted_constant()
     {
         var project = await GenerateDemoAsync();

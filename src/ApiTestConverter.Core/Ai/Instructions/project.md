@@ -54,6 +54,9 @@ whole value. An assertion fails with a clear message if the path does not exist.
   `Comparison` is `Above`, `AtLeast`, `Below` or `AtMost`. `JsonAssert.CompareLength(Comparison.AtLeast, 1, response.Json, "items")`
   compares the length of an array or string.
 - `JsonAssert.At(response.Json, "items", 0)` gives the `JsonElement` at a path.
+- `JsonAssert.IsTruthy(response.Json, "data", "token")` is true when the value is truthy in JavaScript, and
+  `JsonAssert.LengthOf(response.Json, "items")` gives the length of an array or string, or null. Use them for the
+  condition of an `if`.
 - `JsonAssert.TextAt(response.Json, "name")` gives the value as a string.
 - `ResponseAssert.IsSuccess(response)`, `ResponseAssert.HasHeader("Name", response)`,
   `ResponseAssert.HeaderEquals("Name", "value", response)`,

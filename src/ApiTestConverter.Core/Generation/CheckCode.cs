@@ -85,10 +85,10 @@ internal sealed class CheckCode(CodeWriter code)
     }
 
     /// <summary>The assertions as C#. The constants that they need are written first.</summary>
-    private List<(string Name, List<string> Assertions)> RenderWithConstants(IReadOnlyList<Check> checks)
+    private List<(string Name, List<string> Assertions, string? When)> RenderWithConstants(IReadOnlyList<Check> checks)
     {
         var rendered = checks
-            .Select(check => (Name(check), check.Assertions.Select(Render).ToList()))
+            .Select(check => (Name(check), check.Assertions.Select(Render).ToList(), check.When is null ? null : Condition(check.When)))
             .ToList();
 
         code.Line();
@@ -103,15 +103,30 @@ internal sealed class CheckCode(CodeWriter code)
     private static string Name(Check check) =>
         check.NameHasVariables ? $"{Response}.Variables.Resolve({CSharpCode.Literal(check.Name)})" : CSharpCode.Literal(check.Name);
 
-    private void WriteEntries(List<(string Name, List<string> Assertions)> rendered, IReadOnlyList<AiCheck> aiChecks, string afterLast)
+    private void WriteEntries(List<(string Name, List<string> Assertions, string? When)> rendered, IReadOnlyList<AiCheck> aiChecks, string afterLast)
     {
         for (var i = 0; i < rendered.Count; i++)
         {
-            var (name, assertions) = rendered[i];
+            var (name, assertions, when) = rendered[i];
             var after = i == rendered.Count - 1 && aiChecks.Count == 0 ? afterLast : ",";
             var start = $"Check({name}, () =>";
 
-            if (assertions.Count == 1)
+            if (when is not null)
+            {
+                // The check is only run when the condition of the Postman if is true.
+                code.Line(start);
+                code.OpenBlock();
+                code.Line($"if ({when})");
+                code.OpenBlock();
+                foreach (var assertion in assertions)
+                {
+                    code.Line($"{assertion};");
+                }
+
+                code.CloseBlock();
+                code.CloseBlock(")" + after);
+            }
+            else if (assertions.Count == 1)
             {
                 code.Line($"{start} {assertions[0]}){after}");
             }
@@ -174,6 +189,30 @@ internal sealed class CheckCode(CodeWriter code)
     };
 
     private static string Number(double value) => value.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>A condition as a C# expression.</summary>
+    private static string Condition(Condition condition) => condition switch
+    {
+        StatusIs status => $"{Response}.StatusCode {Operator(status.Relation)} {status.Code}",
+        JsonTruthy truthy => $"JsonAssert.IsTruthy({Response}.Json{Path(truthy.Path)})",
+        JsonLengthIs length => $"JsonAssert.LengthOf({Response}.Json{Path(length.Path)}) {Operator(length.Relation)} {Number(length.Value)}",
+        VariableTruthy variable => $"!string.IsNullOrEmpty({Response}.Variables.Get({CSharpCode.Literal(variable.Variable)}))",
+        Not { Condition: VariableTruthy variable } => $"string.IsNullOrEmpty({Response}.Variables.Get({CSharpCode.Literal(variable.Variable)}))",
+        Not not => $"!({Condition(not.Condition)})",
+        All all => string.Join(" && ", all.Conditions.Select(c => c is Any ? $"({Condition(c)})" : Condition(c))),
+        Any any => string.Join(" || ", any.Conditions.Select(c => c is All ? $"({Condition(c)})" : Condition(c))),
+        _ => throw new NotSupportedException($"No C# for {condition.GetType().Name}."),
+    };
+
+    private static string Operator(Relation relation) => relation switch
+    {
+        Relation.Equal => "==",
+        Relation.NotEqual => "!=",
+        Relation.Above => ">",
+        Relation.AtLeast => ">=",
+        Relation.Below => "<",
+        _ => "<=",
+    };
 
     /// <summary>A verbatim string, so the backslashes of a regular expression stay as they are.</summary>
     private static string Verbatim(string text) => "@\"" + text.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";

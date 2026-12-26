@@ -62,6 +62,11 @@ public static class ScriptConverter
                 checks.Add(check.Check);
                 handled.AddRange(check.Handled);
             }
+            else if (statement is IfStatement conditional && ChecksUnderIf(script, conditional, aliases, handledVariables, null) is { } under)
+            {
+                checks.AddRange(under.Checks);
+                handled.AddRange(under.Handled);
+            }
             else
             {
                 remaining.Add(statement);
@@ -217,6 +222,73 @@ public static class ScriptConverter
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The checks in an <c>if</c>, each with the condition under which it runs: the condition for the first branch,
+    /// its opposite for <c>else</c>, joined with the conditions of the <c>if</c> statements around it.
+    /// <see langword="null"/> unless the condition and every statement in the branches are converted, so an
+    /// <c>if</c> is converted whole or not at all, as a check is.
+    /// </summary>
+    /// <remarks>
+    /// A variable saved in a branch is saved by the generated project whatever the condition is.
+    /// </remarks>
+    private static (List<Check> Checks, List<HandledStatement> Handled)? ChecksUnderIf(
+        string script,
+        IfStatement statement,
+        Aliases aliases,
+        IReadOnlySet<string>? handledVariables,
+        Condition? outer)
+    {
+        if (AssertionRules.ConditionOf(statement.Test, aliases) is not { } condition)
+        {
+            return null;
+        }
+
+        var checks = new List<Check>();
+        var handled = new List<HandledStatement>();
+        var branches = new (Statement? Branch, Condition When)[] { (statement.Consequent, condition), (statement.Alternate, new Not(condition)) };
+
+        foreach (var (branch, when) in branches)
+        {
+            if (branch is null)
+            {
+                continue;
+            }
+
+            var combined = outer is null ? when : new All([outer, when]);
+            var local = aliases.Copy();
+            IEnumerable<Statement> body = branch is BlockStatement block ? block.Body : [branch];
+
+            foreach (var inner in body)
+            {
+                if (inner is EmptyStatement || local.TryDeclare(inner))
+                {
+                    continue;
+                }
+
+                if (VariableRules.SavedBy(inner, local) is { } saved && handledVariables?.Contains(saved.Name) == true)
+                {
+                    handled.Add(new HandledStatement(saved.Name, Source(script, inner)));
+                }
+                else if (CheckOf(script, inner, local, handledVariables) is { } check)
+                {
+                    checks.Add(check.Check with { When = combined });
+                    handled.AddRange(check.Handled);
+                }
+                else if (inner is IfStatement nested && ChecksUnderIf(script, nested, local, handledVariables, combined) is { } found)
+                {
+                    checks.AddRange(found.Checks);
+                    handled.AddRange(found.Handled);
+                }
+                else
+                {
+                    return null;
+                }
+            }
+        }
+
+        return checks.Count > 0 ? (checks, handled) : null;
     }
 
     /// <summary>

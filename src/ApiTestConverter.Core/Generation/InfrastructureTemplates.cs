@@ -672,6 +672,35 @@ internal static class InfrastructureTemplates
                 }
             }
 
+            /// <summary>
+            /// Whether the value is truthy in JavaScript: not missing, null, false, 0 or an empty string. A missing or null
+            /// value earlier in the path fails, as reading a property of it does in JavaScript.
+            /// </summary>
+            public static bool IsTruthy(JsonElement actual, params object[] path) =>
+                TryAt(actual, path, out JsonElement value) && value.ValueKind switch
+                {
+                    JsonValueKind.Null or JsonValueKind.False => false,
+                    JsonValueKind.Number => value.GetDouble() != 0,
+                    JsonValueKind.String => value.GetString()!.Length > 0,
+                    _ => true,
+                };
+
+            /// <summary>
+            /// The length of the array or string, or null for any other value, whose length is undefined in JavaScript.
+            /// C# compares null as JavaScript compares undefined: only != is true. A missing value fails, as reading its
+            /// length does in JavaScript.
+            /// </summary>
+            public static int? LengthOf(JsonElement actual, params object[] path)
+            {
+                JsonElement value = At(actual, path);
+                return value.ValueKind switch
+                {
+                    JsonValueKind.Array => value.GetArrayLength(),
+                    JsonValueKind.String => value.GetString()!.Length,
+                    _ => null,
+                };
+            }
+
             /// <summary>The value is a whole number, as Number.isInteger in JavaScript.</summary>
             public static void IsInteger(JsonElement actual, params object[] path)
             {

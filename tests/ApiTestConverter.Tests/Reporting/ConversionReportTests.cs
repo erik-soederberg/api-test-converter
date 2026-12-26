@@ -62,7 +62,7 @@ public class ConversionReportTests
     public void Checks_inside_an_if_or_a_loop_are_counted()
     {
         var report = ReportFor("""
-            if (pm.response.code === 200) {
+            if (isReady()) {
                 pm.test("A", function () { pm.response.to.have.status(200); });
                 pm.test("B", function () { pm.response.to.have.status(200); });
             }

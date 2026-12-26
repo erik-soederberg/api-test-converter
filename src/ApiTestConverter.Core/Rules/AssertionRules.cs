@@ -272,6 +272,66 @@ internal static class AssertionRules
     }
 
     /// <summary>
+    /// The condition of an <c>if</c>, such as <c>pm.response.code === 200</c> or <c>json.items.length</c>,
+    /// or <see langword="null"/> if it is not recognized.
+    /// </summary>
+    public static Condition? ConditionOf(Expression expression, Aliases aliases)
+    {
+        switch (expression)
+        {
+            case UnaryExpression { Operator: Acornima.Operator.LogicalNot } not:
+                return ConditionOf(not.Argument, aliases) is { } negated ? new Not(negated) : null;
+
+            case LogicalExpression { Operator: Acornima.Operator.LogicalAnd or Acornima.Operator.LogicalOr } logical:
+                if (ConditionOf(logical.Left, aliases) is not { } left || ConditionOf(logical.Right, aliases) is not { } right)
+                {
+                    return null;
+                }
+
+                return logical.Operator == Acornima.Operator.LogicalAnd ? new All([left, right]) : new Any([left, right]);
+
+            case BinaryExpression binary when RelationOf(binary.Operator) is { } relation:
+                return (SubjectOf(binary.Left, aliases), JsonLiteral.Number(binary.Right)) switch
+                {
+                    (Subject.StatusCode, { } code) when code == Math.Floor(code) => new StatusIs(relation, (int)code),
+                    (Subject.JsonLength length, { } value) => new JsonLengthIs(length.Path, relation, value),
+                    _ => null,
+                };
+
+            // var is200 = responseCode.code === 200; if (is200) { ... }
+            case Identifier named when aliases.Condition(named.Name) is StatusEquals status:
+                return new StatusIs(Relation.Equal, status.Code);
+
+            // if (json.items.length): the length is above 0. Above, not "not equal", so a value without a length is false.
+            case MemberExpression { Computed: false, Property: Identifier { Name: "length" } } length
+                when JsonPathOf(length.Object, aliases) is { } counted:
+                return new JsonLengthIs(counted, Relation.Above, 0);
+
+            // environment.isIntegrationTest (legacy) or pm.environment.get("x"): a variable that the script does not set.
+            case MemberExpression { Computed: false, Object: Identifier { Name: "environment" or "globals" }, Property: Identifier legacy }
+                when !aliases.ChangedVariables.Contains(legacy.Name):
+                return new VariableTruthy(legacy.Name);
+
+            case CallExpression when VariableRules.GetCall(expression) is { } variable && !aliases.ChangedVariables.Contains(variable):
+                return new VariableTruthy(variable);
+
+            default:
+                return JsonPathOf(expression, aliases) is { } path ? new JsonTruthy(path) : null;
+        }
+    }
+
+    private static Relation? RelationOf(Acornima.Operator op) => op switch
+    {
+        Acornima.Operator.StrictEquality or Acornima.Operator.Equality => Relation.Equal,
+        Acornima.Operator.StrictInequality or Acornima.Operator.Inequality => Relation.NotEqual,
+        Acornima.Operator.GreaterThan => Relation.Above,
+        Acornima.Operator.GreaterThanOrEqual => Relation.AtLeast,
+        Acornima.Operator.LessThan => Relation.Below,
+        Acornima.Operator.LessThanOrEqual => Relation.AtMost,
+        _ => null,
+    };
+
+    /// <summary>
     /// A local variable that holds the parsed response or a part of it, for example
     /// <c>const json = pm.response.json();</c>. Returns the path, or <see langword="null"/>.
     /// </summary>

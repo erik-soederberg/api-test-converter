@@ -36,7 +36,58 @@ public sealed record HandledStatement(string Variable, string Source);
 /// <param name="NameHasVariables">
 /// Whether the name was computed from variables. They are then written as <c>{{name}}</c> in <paramref name="Name"/>.
 /// </param>
-public sealed record Check(string Name, IReadOnlyList<Assertion> Assertions, bool NameHasVariables = false);
+/// <param name="When">
+/// The condition of the <c>if</c> around the check, or <see langword="null"/>. When it is false, the check is not run,
+/// as in Postman.
+/// </param>
+public sealed record Check(string Name, IReadOnlyList<Assertion> Assertions, bool NameHasVariables = false, Condition? When = null);
+
+/// <summary>The condition of an <c>if</c> around checks, with the meaning it has in JavaScript.</summary>
+public abstract record Condition;
+
+/// <summary>How two numbers are compared in a condition.</summary>
+public enum Relation
+{
+    Equal,
+    NotEqual,
+    Above,
+    AtLeast,
+    Below,
+    AtMost,
+}
+
+/// <summary>The status code compared with <paramref name="Code"/>, as in <c>pm.response.code === 200</c>.</summary>
+public sealed record StatusIs(Relation Relation, int Code) : Condition;
+
+/// <summary>
+/// The JSON value at <paramref name="Path"/> is truthy in JavaScript: not missing, null, false, 0 or an empty string.
+/// </summary>
+public sealed record JsonTruthy(JsonPath Path) : Condition;
+
+/// <summary>The length of the JSON array or string at <paramref name="Path"/> compared with a number, as in <c>items.length > 0</c>.</summary>
+public sealed record JsonLengthIs(JsonPath Path, Relation Relation, double Value) : Condition;
+
+/// <summary>The variable has a value that is not empty, as in <c>if (environment.isIntegrationTest)</c>.</summary>
+public sealed record VariableTruthy(string Variable) : Condition;
+
+/// <summary>The condition is false (<c>!</c>, or the <c>else</c> branch).</summary>
+public sealed record Not(Condition Condition) : Condition;
+
+/// <summary>All conditions are true (<c>&amp;&amp;</c>, or an <c>if</c> inside an <c>if</c>).</summary>
+public sealed record All(IReadOnlyList<Condition> Conditions) : Condition
+{
+    public bool Equals(All? other) => other is not null && Conditions.SequenceEqual(other.Conditions);
+
+    public override int GetHashCode() => Conditions.Count;
+}
+
+/// <summary>At least one condition is true (<c>||</c>).</summary>
+public sealed record Any(IReadOnlyList<Condition> Conditions) : Condition
+{
+    public bool Equals(Any? other) => other is not null && Conditions.SequenceEqual(other.Conditions);
+
+    public override int GetHashCode() => Conditions.Count;
+}
 
 /// <summary>
 /// One assertion on the response. The model is neutral: it says what is checked, not how,

@@ -150,6 +150,11 @@ internal sealed class CheckCode(CodeWriter code)
             Presence.NotNull => $"JsonAssert.NotNull({Response}.Json{Path(present.Path)})",
             _ => $"JsonAssert.Defined({Response}.Json{Path(present.Path)})",
         },
+        JsonIsInteger integer => $"JsonAssert.IsInteger({Response}.Json{Path(integer.Path)})",
+        JsonMatches matches => $"Assert.Matches(new Regex({Verbatim(matches.Pattern)}, {RegexOptionsOf(matches)}), JsonAssert.TextAt({Response}.Json{Path(matches.Path)}))",
+        JsonUndefined undefined => $"JsonAssert.Undefined({Response}.Json{Path(undefined.Path)})",
+        JsonIncludes includes => $"JsonAssert.Includes({CSharpCode.Literal(includes.ExpectedJson)}, {Response}.Json{Path(includes.Path)})",
+        JsonOneOf oneOf => $"JsonAssert.OneOf([{string.Join(", ", oneOf.ExpectedJson.Select(CSharpCode.Literal))}], {Response}.Json{Path(oneOf.Path)})",
         JsonNotEmpty notEmpty => $"JsonAssert.NotEmpty({Response}.Json{Path(notEmpty.Path)})",
         JsonCompare compare => $"JsonAssert.Compare(Comparison.{compare.Comparison}, {Number(compare.Limit)}, {Response}.Json{Path(compare.Path)})",
         JsonLengthCompare compare => $"JsonAssert.CompareLength(Comparison.{compare.Comparison}, {Number(compare.Limit)}, {Response}.Json{Path(compare.Path)})",
@@ -169,6 +174,14 @@ internal sealed class CheckCode(CodeWriter code)
     };
 
     private static string Number(double value) => value.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>A verbatim string, so the backslashes of a regular expression stay as they are.</summary>
+    private static string Verbatim(string text) => "@\"" + text.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+
+    private static string RegexOptionsOf(JsonMatches matches) =>
+        "RegexOptions.ECMAScript"
+        + (matches.IgnoreCase ? " | RegexOptions.IgnoreCase" : "")
+        + (matches.Multiline ? " | RegexOptions.Multiline" : "");
 
     /// <summary>A short value inline; an object or array as a named constant.</summary>
     private string Expected(string json)

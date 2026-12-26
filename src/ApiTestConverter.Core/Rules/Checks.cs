@@ -113,6 +113,32 @@ public enum Presence
 /// <summary>The JSON value at <paramref name="Path"/> is there, in the sense of <paramref name="Presence"/>.</summary>
 public sealed record JsonPresent(JsonPath Path, Presence Presence) : Assertion;
 
+/// <summary>The JSON value at <paramref name="Path"/> is a whole number (<c>Number.isInteger</c>).</summary>
+public sealed record JsonIsInteger(JsonPath Path) : Assertion;
+
+/// <summary>
+/// The JSON value at <paramref name="Path"/>, as text, matches a JavaScript regular expression (<c>/re/.test(x)</c>,
+/// <c>to.match(/re/)</c>). The pattern is checked to work in .NET with <c>RegexOptions.ECMAScript</c>.
+/// </summary>
+public sealed record JsonMatches(JsonPath Path, string Pattern, bool IgnoreCase, bool Multiline) : Assertion;
+
+/// <summary>There is no JSON value at <paramref name="Path"/> (<c>to.be.undefined</c>). Null is a value.</summary>
+public sealed record JsonUndefined(JsonPath Path) : Assertion;
+
+/// <summary>
+/// The JSON string at <paramref name="Path"/> contains the text, or the array has the value (<c>to.include</c>).
+/// <paramref name="ExpectedJson"/> is a string, number, boolean or null.
+/// </summary>
+public sealed record JsonIncludes(JsonPath Path, string ExpectedJson) : Assertion;
+
+/// <summary>The JSON value at <paramref name="Path"/> is one of the values (<c>to.be.oneOf</c>), each a string, number, boolean or null.</summary>
+public sealed record JsonOneOf(JsonPath Path, IReadOnlyList<string> ExpectedJson) : Assertion
+{
+    public bool Equals(JsonOneOf? other) => other is not null && Path.Equals(other.Path) && ExpectedJson.SequenceEqual(other.ExpectedJson);
+
+    public override int GetHashCode() => ExpectedJson.Count;
+}
+
 /// <summary>The JSON string, array or object at <paramref name="Path"/> is not empty (<c>to.not.be.empty</c>).</summary>
 public sealed record JsonNotEmpty(JsonPath Path) : Assertion;
 

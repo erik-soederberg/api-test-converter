@@ -36,69 +36,179 @@ internal static class AssertionRules
         ["lessThanOrEqual"] = Comparison.AtMost,
     };
 
-    /// <summary>The words of a chain such as <c>to.not.have.length.above</c>, apart from the matcher.</summary>
-    /// <param name="Negated">The chain has "not".</param>
-    /// <param name="OfLength">The chain has "length" before the matcher, so a comparison is made on the length.</param>
+    /// <summary>The flags of a chain that apply to the matchers after them.</summary>
+    /// <param name="Negated">"not" has come: Chai negates every later matcher in the chain.</param>
+    /// <param name="OfLength">"length" has come, so a comparison is made on the length.</param>
     private readonly record struct Chain(bool Negated, bool OfLength);
 
-    /// <summary>
-    /// An assertion statement: <c>pm.response.to...</c> or <c>pm.expect(subject)...</c>.
-    /// </summary>
-    public static Assertion? FromExpectation(Expression expression, Aliases aliases)
-    {
-        // Split "pm.expect(x).to.be.below(5)" into its start (pm.expect(x) or pm.response),
-        // the words after it (to, be, below) and the arguments of the last call (5).
-        var called = expression is CallExpression;
-        IReadOnlyList<Expression> arguments = expression is CallExpression call ? [.. call.Arguments] : [];
-        var current = expression is CallExpression c ? c.Callee : expression;
+    /// <summary>One word of a chain such as <c>to.be.an("array")</c>, with the arguments if it is called.</summary>
+    private sealed record Link(string Word, bool Called, IReadOnlyList<Expression> Arguments);
 
-        var words = new List<string>();
-        while (current is MemberExpression { Computed: false, Property: Identifier word } member && !IsPmResponse(member))
+    /// <summary>
+    /// The assertions in a statement <c>pm.response.to...</c> or <c>pm.expect(subject)...</c>. A chain such as
+    /// <c>to.be.an("array").that.is.not.empty</c> gives one assertion per matcher. <see langword="null"/> if any
+    /// part is not recognized.
+    /// </summary>
+    public static IReadOnlyList<Assertion>? FromExpectation(Expression expression, Aliases aliases)
+    {
+        // Split "pm.expect(x).to.be.an('array').that.is.not.empty" into its start, pm.expect(x) or pm.response,
+        // and the words after it: to, be, an('array'), that, is, not, empty.
+        var links = new List<Link>();
+        var current = expression;
+        while (true)
         {
-            words.Insert(0, word.Name);
-            current = member.Object;
+            if (current is CallExpression { Callee: MemberExpression { Computed: false, Property: Identifier word } callee } call
+                && !IsMember(call.Callee, "pm", "expect"))
+            {
+                links.Insert(0, new Link(word.Name, true, [.. call.Arguments]));
+                current = callee.Object;
+            }
+            else if (current is MemberExpression { Computed: false, Property: Identifier property } member && !IsPmResponse(member))
+            {
+                links.Insert(0, new Link(property.Name, false, []));
+                current = member.Object;
+            }
+            else
+            {
+                break;
+            }
         }
 
-        if (words.Count == 0 || ChainOf(words.Take(words.Count - 1).ToList()) is not { } chain)
+        Subject? subject = null;
+        if (current is CallExpression { Arguments.Count: 1 } expect && IsMember(expect.Callee, "pm", "expect"))
+        {
+            var target = expect.Arguments[0];
+
+            // pm.expect(pm.response).to.have.status(200) is the same as pm.response.to.have.status(200).
+            if (IsPmResponse(target))
+            {
+                current = target;
+            }
+            else
+            {
+                // pm.expect([200, 201]).to.include(pm.response.code)
+                subject = target is ArrayExpression list && Integers(list) is { } codes
+                    ? new Subject.Codes(codes)
+                    : SubjectOf(target, aliases);
+                if (subject is null)
+                {
+                    return null;
+                }
+            }
+        }
+        else if (!IsPmResponse(current))
         {
             return null;
         }
 
-        var matcher = words[^1];
-
-        if (IsPmResponse(current))
+        var assertions = new List<Assertion>();
+        var chain = default(Chain);
+        foreach (var link in links)
         {
-            return chain == default ? ResponseMatcher(matcher, called, arguments) : null;
-        }
-
-        if (current is CallExpression { Arguments.Count: 1 } expect && IsMember(expect.Callee, "pm", "expect"))
-        {
-            // pm.expect(pm.response).to.have.status(200) is the same as pm.response.to.have.status(200).
-            if (IsPmResponse(expect.Arguments[0]))
+            if (!link.Called && link.Word == "not")
             {
-                return chain == default ? ResponseMatcher(matcher, called, arguments) : null;
+                if (chain.Negated)
+                {
+                    return null;
+                }
+
+                chain = chain with { Negated = true };
+                continue;
             }
 
-            return SubjectOf(expect.Arguments[0], aliases) is { } subject
-                ? Matcher(subject, matcher, called, arguments, chain, aliases)
-                : null;
+            if (!link.Called && link.Word is "length" or "lengthOf")
+            {
+                chain = chain with { OfLength = true };
+                continue;
+            }
+
+            if (!link.Called && ChainWords.Contains(link.Word))
+            {
+                continue;
+            }
+
+            if (subject is null)
+            {
+                if (chain != default || ResponseMatcher(link.Word, link.Called, link.Arguments) is not { } onResponse)
+                {
+                    return null;
+                }
+
+                assertions.Add(onResponse);
+                continue;
+            }
+
+            if (Segment(subject, link with { Arguments = WithoutMessage(link) }, chain, aliases) is not var (found, next))
+            {
+                return null;
+            }
+
+            assertions.AddRange(found);
+            subject = next;
         }
 
-        return null;
+        return assertions.Count > 0 ? assertions : null;
     }
 
     /// <summary>
-    /// The chain words before the matcher, or <see langword="null"/> if one of them is not known.
-    /// "not" and "length" may each come once.
+    /// One matcher in a chain on a subject, and the subject for the matchers after it: <c>property("x")</c> makes the
+    /// value of x the subject, as in Chai. <see langword="null"/> if the matcher is not recognized.
     /// </summary>
-    private static Chain? ChainOf(IReadOnlyList<string> words)
+    private static (IReadOnlyList<Assertion> Assertions, Subject Next)? Segment(Subject subject, Link link, Chain chain, Aliases aliases)
     {
-        var negated = words.Count(w => w == "not");
-        var ofLength = words.Count(w => w is "length" or "lengthOf");
+        var arguments = link.Called ? link.Arguments : [];
 
-        return negated <= 1 && ofLength <= 1 && words.All(w => w is "not" or "length" or "lengthOf" || ChainWords.Contains(w))
-            ? new Chain(negated == 1, ofLength == 1)
-            : null;
+        switch (link.Word)
+        {
+            case "property" or "ownProperty" or "haveOwnProperty" when link.Called && !chain.Negated && !chain.OfLength
+                && arguments.Count is 1 or 2 && subject is Subject.Json owner && JsonLiteral.String(arguments[0]) is { } name:
+                var path = owner.Path.Append([JsonPathSegment.Of(name)]);
+                if (arguments.Count == 1)
+                {
+                    return ([new JsonHasProperty(owner.Path, name)], new Subject.Json(path));
+                }
+
+                // property("x", value) compares with ===, so only a value that is not an object or array.
+                return Matcher(new Subject.Json(path), "eql", true, [arguments[1]], default, aliases) is { } equals
+                    && equals is not JsonEquals { ExpectedJson: ['{' or '[', ..] }
+                    ? ([new JsonHasProperty(owner.Path, name), equals], new Subject.Json(path))
+                    : null;
+
+            // within(1, 5) is at least 1 and at most 5.
+            case "within" when link.Called && !chain.Negated && arguments.Count == 2:
+                return Compared(subject, Comparison.AtLeast, arguments[0], chain, aliases) is { } low
+                    && Compared(subject, Comparison.AtMost, arguments[1], chain, aliases) is { } high
+                    ? ([low, high], subject)
+                    : null;
+
+            default:
+                return Matcher(subject, link.Word, link.Called, arguments, chain, aliases) is { } assertion
+                    ? ([assertion], subject)
+                    : null;
+        }
+    }
+
+    /// <summary>
+    /// The arguments without a last text that is only the failure message, as in <c>above(0, "Must be positive")</c>.
+    /// </summary>
+    private static IReadOnlyList<Expression> WithoutMessage(Link link)
+    {
+        var count = link.Word switch
+        {
+            "property" or "ownProperty" or "haveOwnProperty" or "within" => 2,
+            _ => 1,
+        };
+
+        return link.Arguments.Count == count + 1 && link.Arguments[^1] is StringLiteral
+            ? link.Arguments.Take(count).ToList()
+            : link.Arguments;
+    }
+
+    /// <summary>The numbers in <c>[200, 201]</c>, or <see langword="null"/> unless every element is an integer.</summary>
+    private static IReadOnlyList<int>? Integers(ArrayExpression list)
+    {
+        var numbers = list.Elements.Select(e => e is null ? null : JsonLiteral.Integer(e)).ToList();
+        return numbers.Count > 0 && numbers.All(n => n is not null) ? [.. numbers.Select(n => n!.Value)] : null;
     }
 
     /// <summary>
@@ -134,6 +244,26 @@ internal static class AssertionRules
             case CallExpression { Callee: MemberExpression { Computed: false, Property: Identifier { Name: "has" or "includes" } } callee, Arguments.Count: 1 } call
                 when SubjectOf(callee.Object, aliases) is Subject.Text:
                 return JsonLiteral.String(call.Arguments[0]) is { } text ? new TextContains(text) : null;
+
+            // json.hasOwnProperty("x") (legacy)
+            case CallExpression { Callee: MemberExpression { Computed: false, Property: Identifier { Name: "hasOwnProperty" } } owner, Arguments.Count: 1 } has
+                when JsonPathOf(owner.Object, aliases) is { } ownerPath && JsonLiteral.String(has.Arguments[0]) is { } property:
+                return new JsonHasProperty(ownerPath, property);
+
+            // Array.isArray(json.items) and Number.isInteger(json.count)
+            case CallExpression { Arguments.Count: 1 } typeCheck
+                when (IsMember(typeCheck.Callee, "Array", "isArray") || IsMember(typeCheck.Callee, "Number", "isInteger"))
+                    && JsonPathOf(typeCheck.Arguments[0], aliases) is { } typed:
+                return IsMember(typeCheck.Callee, "Array", "isArray") ? new JsonIsType(typed, "array") : new JsonIsInteger(typed);
+
+            // /^\d+$/.test(json.id)
+            case CallExpression { Callee: MemberExpression { Computed: false, Object: RegExpLiteral regex, Property: Identifier { Name: "test" } }, Arguments.Count: 1 } test
+                when JsonPathOf(test.Arguments[0], aliases) is { } tested:
+                return Matches(tested, regex);
+
+            // var is200 = responseCode.code === 200; tests["Status"] = is200;
+            case Identifier named when aliases.Condition(named.Name) is { } condition:
+                return condition;
 
             default:
                 // postman.getResponseHeader("X") on its own: the header exists.
@@ -269,7 +399,7 @@ internal static class AssertionRules
 
         if (chain.Negated)
         {
-            return called || chain.OfLength ? null : NegatedMatcher(subject, matcher);
+            return called || chain.OfLength ? null : NegatedMatcher(subject, matcher, aliases);
         }
 
         if (Comparisons.TryGetValue(matcher, out var comparison) && argument is not null)
@@ -309,14 +439,31 @@ internal static class AssertionRules
                 {
                     Subject.Text => JsonLiteral.String(argument) is { } text ? new TextContains(text) : null,
                     Subject.Header header => JsonLiteral.String(argument) is { } value ? new HeaderContains(header.Name, value) : null,
+                    Subject.Codes codes => SubjectOf(argument, aliases) is Subject.StatusCode ? new StatusOneOf(codes.Values) : null,
+
+                    // A text in a string, or a value in an array. Chai compares with ===, so not an object or array.
+                    Subject.Json json => Primitive(argument) is { } expected ? new JsonIncludes(json.Path, expected) : null,
                     _ => null,
                 };
 
             case "oneOf" when argument is ArrayExpression list:
-                var codes = list.Elements.Select(e => e is null ? null : JsonLiteral.Integer(e)).ToList();
-                return subject is Subject.StatusCode && codes.Count > 0 && codes.All(c => c is not null)
-                    ? new StatusOneOf([.. codes.Select(c => c!.Value)])
+                if (subject is Subject.StatusCode)
+                {
+                    return Integers(list) is { } codes ? new StatusOneOf(codes) : null;
+                }
+
+                // Chai compares with ===, so only values that are not objects or arrays.
+                var values = list.Elements.Select(e => e is null ? null : Primitive(e)).ToList();
+                return subject is Subject.Json one && values.Count > 0 && values.All(v => v is not null)
+                    ? new JsonOneOf(one.Path, [.. values.Select(v => v!)])
                     : null;
+
+            // undefined passes in JavaScript when "user" in "user = json.user || {}" is missing, so that is left out.
+            case "undefined" when !called:
+                return subject is Subject.Json missing && !aliases.UnderFallback(missing.Path) ? new JsonUndefined(missing.Path) : null;
+
+            case "match" or "matches" when argument is RegExpLiteral regex:
+                return subject is Subject.Json matched ? Matches(matched.Path, regex) : null;
 
             case "exist" when !called:
                 return subject switch
@@ -358,9 +505,10 @@ internal static class AssertionRules
     /// The few negated assertions that say a value is there: <c>to.not.be.null</c>, <c>to.not.be.undefined</c>
     /// and <c>to.not.be.empty</c>. Any other negation is not converted.
     /// </summary>
-    private static Assertion? NegatedMatcher(Subject subject, string matcher) => (subject, matcher) switch
+    private static Assertion? NegatedMatcher(Subject subject, string matcher, Aliases aliases) => (subject, matcher) switch
     {
-        (Subject.Json json, "null") => new JsonPresent(json.Path, Presence.NotNull),
+        // Passes in JavaScript when "user" in "user = json.user || {}" is missing, so that is left out.
+        (Subject.Json json, "null") when !aliases.UnderFallback(json.Path) => new JsonPresent(json.Path, Presence.NotNull),
         (Subject.Json json, "undefined") => new JsonPresent(json.Path, Presence.Defined),
         (Subject.Json json, "empty") => new JsonNotEmpty(json.Path),
 
@@ -386,6 +534,37 @@ internal static class AssertionRules
             _ => null,
         };
     }
+
+    /// <summary>
+    /// A regular expression as a check, or <see langword="null"/> if its flags change more than case and lines,
+    /// or if .NET cannot use the pattern in the same way.
+    /// </summary>
+    private static JsonMatches? Matches(JsonPath path, RegExpLiteral regex)
+    {
+        var flags = regex.RegExp.Flags;
+        if (flags.Any(flag => flag is not ('g' or 'i' or 'm')))
+        {
+            return null;
+        }
+
+        var options = RegexOptions.ECMAScript
+            | (flags.Contains('i') ? RegexOptions.IgnoreCase : RegexOptions.None)
+            | (flags.Contains('m') ? RegexOptions.Multiline : RegexOptions.None);
+        try
+        {
+            _ = new Regex(regex.RegExp.Pattern, options);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+
+        return new JsonMatches(path, regex.RegExp.Pattern, flags.Contains('i'), flags.Contains('m'));
+    }
+
+    /// <summary>A string, number, boolean or null as JSON, or <see langword="null"/> for anything else.</summary>
+    private static string? Primitive(Expression expression) =>
+        JsonLiteral.ToJson(expression) is { } json && !json.StartsWith('{') && !json.StartsWith('[') ? json : null;
 
     /// <summary>What an expression refers to in the response, or <see langword="null"/>.</summary>
     private static Subject? SubjectOf(Expression expression, Aliases aliases)
@@ -471,6 +650,9 @@ internal static class AssertionRules
 
         public sealed record JsonLength(JsonPath Path) : Subject;
 
+        /// <summary>A list of status codes, as in <c>pm.expect([200, 201]).to.include(pm.response.code)</c>.</summary>
+        public sealed record Codes(IReadOnlyList<int> Values) : Subject;
+
         /// <summary>A condition such as <c>responseCode.code === 200</c>, checked with <c>.to.be.true</c>.</summary>
         public sealed record Condition(Assertion Assertion) : Subject;
     }
@@ -485,20 +667,31 @@ internal sealed class Aliases
 {
     private readonly Dictionary<string, JsonPath> _paths;
     private readonly Dictionary<string, string> _numbers;
+    private readonly Dictionary<string, Assertion> _conditions;
+    private readonly HashSet<JsonPath> _fallbacks;
 
     /// <param name="changedVariables">Postman variables that the script sets.</param>
     public Aliases(IReadOnlySet<string>? changedVariables = null)
         : this(
             new Dictionary<string, JsonPath>(StringComparer.Ordinal),
             new Dictionary<string, string>(StringComparer.Ordinal),
+            new Dictionary<string, Assertion>(StringComparer.Ordinal),
+            [],
             changedVariables ?? new HashSet<string>())
     {
     }
 
-    private Aliases(Dictionary<string, JsonPath> paths, Dictionary<string, string> numbers, IReadOnlySet<string> changedVariables)
+    private Aliases(
+        Dictionary<string, JsonPath> paths,
+        Dictionary<string, string> numbers,
+        Dictionary<string, Assertion> conditions,
+        HashSet<JsonPath> fallbacks,
+        IReadOnlySet<string> changedVariables)
     {
         _paths = paths;
         _numbers = numbers;
+        _conditions = conditions;
+        _fallbacks = fallbacks;
         ChangedVariables = changedVariables;
     }
 
@@ -513,7 +706,19 @@ internal sealed class Aliases
     public Aliases Copy() => new(
         new Dictionary<string, JsonPath>(_paths, StringComparer.Ordinal),
         new Dictionary<string, string>(_numbers, StringComparer.Ordinal),
+        new Dictionary<string, Assertion>(_conditions, StringComparer.Ordinal),
+        [.. _fallbacks],
         ChangedVariables);
+
+    /// <summary>The condition in a local such as "is200" in <c>var is200 = responseCode.code === 200;</c>, or <see langword="null"/>.</summary>
+    public Assertion? Condition(string name) => _conditions.GetValueOrDefault(name);
+
+    /// <summary>
+    /// Whether <paramref name="path"/> is below a local declared as <c>json.user || {}</c>. If "user" is missing, the
+    /// local is an empty object in JavaScript, so a value below it is undefined, while the generated code fails.
+    /// </summary>
+    public bool UnderFallback(JsonPath path) =>
+        _fallbacks.Any(fallback => path.Segments.Count > fallback.Segments.Count && path.Segments.Take(fallback.Segments.Count).SequenceEqual(fallback.Segments));
 
     /// <summary>
     /// The Postman variable in <c>Number(pm.variables.get("max"))</c>, or in a local constant with that value,
@@ -546,21 +751,42 @@ internal sealed class Aliases
             return true;
         }
 
-        var found = new List<(string Name, JsonPath Path)>();
+        // var is200 = responseCode.code === 200; a comparison has no side effects.
+        if (declaration is { Declarations: [{ Id: Identifier flag, Init: BinaryExpression comparison }] }
+            && AssertionRules.FromCondition(comparison, this) is { } condition)
+        {
+            _conditions[flag.Name] = condition;
+            return true;
+        }
+
+        var found = new List<(string Name, JsonPath Path, bool Fallback)>();
         foreach (var declarator in declaration.Declarations)
         {
-            if (declarator.Id is not Identifier id || declarator.Init is null
-                || AssertionRules.JsonPathOf(declarator.Init, this) is not { } path)
+            // var user = json.user || {}; keeps the path, see UnderFallback.
+            var (init, fallback) = declarator.Init is LogicalExpression
+            {
+                Operator: Acornima.Operator.LogicalOr,
+                Right: ObjectExpression { Properties.Count: 0 } or ArrayExpression { Elements.Count: 0 },
+            } or
+                ? (or.Left, true)
+                : (declarator.Init, false);
+
+            if (declarator.Id is not Identifier id || init is null
+                || AssertionRules.JsonPathOf(init, this) is not { } path)
             {
                 return false;
             }
 
-            found.Add((id.Name, path));
+            found.Add((id.Name, path, fallback));
         }
 
-        foreach (var (name, path) in found)
+        foreach (var (name, path, fallback) in found)
         {
             Add(name, path);
+            if (fallback)
+            {
+                _fallbacks.Add(path);
+            }
         }
 
         return found.Count > 0;

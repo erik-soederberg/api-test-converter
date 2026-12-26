@@ -57,9 +57,10 @@ public static class ScriptConverter
             {
                 handled.Add(new HandledStatement(saved.Name, Source(script, statement)));
             }
-            else if (CheckOf(statement, aliases) is { } check)
+            else if (CheckOf(script, statement, aliases, handledVariables) is { } check)
             {
-                checks.Add(check);
+                checks.Add(check.Check);
+                handled.AddRange(check.Handled);
             }
             else
             {
@@ -164,8 +165,15 @@ public static class ScriptConverter
     private static bool IsDeclaration(Statement statement) =>
         statement is VariableDeclaration or FunctionDeclaration or EmptyStatement;
 
-    /// <summary><c>pm.test("name", function () { ... })</c> or <c>tests["name"] = condition;</c>.</summary>
-    private static Check? CheckOf(Statement statement, Aliases aliases)
+    /// <summary>
+    /// <c>pm.test("name", function () { ... })</c> or <c>tests["name"] = condition;</c>, with the statements in it
+    /// that save a variable which the generated project saves in another way.
+    /// </summary>
+    private static (Check Check, IReadOnlyList<HandledStatement> Handled)? CheckOf(
+        string script,
+        Statement statement,
+        Aliases aliases,
+        IReadOnlySet<string>? handledVariables)
     {
         if (statement is not ExpressionStatement { Expression: var expression })
         {
@@ -177,16 +185,23 @@ public static class ScriptConverter
             && test.Callee is MemberExpression { Computed: false, Object: Identifier { Name: "pm" }, Property: Identifier { Name: "test" } }
             && CheckName(test.Arguments[0], aliases) is var (name, hasVariables))
         {
+            var handled = new List<HandledStatement>();
             var assertions = test.Arguments[1] switch
             {
-                FunctionExpression function => Assertions(function.Body.Body, aliases.Copy()),
-                ArrowFunctionExpression { Body: BlockStatement block } => Assertions(block.Body, aliases.Copy()),
+                FunctionExpression function => Assertions(script, function.Body.Body, aliases.Copy(), handledVariables, handled),
+                ArrowFunctionExpression { Body: BlockStatement block } => Assertions(script, block.Body, aliases.Copy(), handledVariables, handled),
                 ArrowFunctionExpression { Body: Expression single } =>
-                    AssertionRules.FromExpectation(single, aliases) is { } assertion ? [assertion] : null,
+                    AssertionRules.FromExpectation(single, aliases) is { } found ? [.. found] : null,
                 _ => null,
             };
 
-            return assertions is { Count: > 0 } ? new Check(name, assertions, hasVariables) : null;
+            // A test that only saves a variable fails in Postman only if the body is not JSON.
+            if (assertions is { Count: 0 } && handled.Count > 0)
+            {
+                assertions = [new BodyIsJson()];
+            }
+
+            return assertions is { Count: > 0 } ? (new Check(name, assertions, hasVariables), handled) : null;
         }
 
         // tests["name"] = condition;  (legacy syntax)
@@ -197,7 +212,7 @@ public static class ScriptConverter
             } assignment)
         {
             return AssertionRules.FromCondition(assignment.Right, aliases) is { } assertion
-                ? new Check(legacyName.Value, [assertion])
+                ? (new Check(legacyName.Value, [assertion]), [])
                 : null;
         }
 
@@ -242,7 +257,17 @@ public static class ScriptConverter
     }
 
     /// <summary>The assertions in the body of a <c>pm.test</c>, or <see langword="null"/> if any statement is not recognized.</summary>
-    private static List<Assertion>? Assertions(IEnumerable<Statement> body, Aliases aliases)
+    /// <remarks>
+    /// Saving a variable is not a check. When the generated project saves the variable in another way, the statement
+    /// is added to <paramref name="handled"/> and the check can still be converted. One difference remains: in Postman,
+    /// a failed assertion before the statement stops the test function, so the variable is not saved.
+    /// </remarks>
+    private static List<Assertion>? Assertions(
+        string script,
+        IEnumerable<Statement> body,
+        Aliases aliases,
+        IReadOnlySet<string>? handledVariables,
+        List<HandledStatement> handled)
     {
         var assertions = new List<Assertion>();
 
@@ -253,13 +278,19 @@ public static class ScriptConverter
                 continue;
             }
 
+            if (VariableRules.SavedBy(statement, aliases) is { } saved && handledVariables?.Contains(saved.Name) == true)
+            {
+                handled.Add(new HandledStatement(saved.Name, Source(script, statement)));
+                continue;
+            }
+
             if (statement is not ExpressionStatement { Expression: var expression }
-                || AssertionRules.FromExpectation(expression, aliases) is not { } assertion)
+                || AssertionRules.FromExpectation(expression, aliases) is not { } found)
             {
                 return null;
             }
 
-            assertions.Add(assertion);
+            assertions.AddRange(found);
         }
 
         return assertions;

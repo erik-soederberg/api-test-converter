@@ -672,6 +672,54 @@ internal static class InfrastructureTemplates
                 }
             }
 
+            /// <summary>The value is a whole number, as Number.isInteger in JavaScript.</summary>
+            public static void IsInteger(JsonElement actual, params object[] path)
+            {
+                JsonElement value = At(actual, path);
+                if (value.ValueKind != JsonValueKind.Number || !double.IsInteger(value.GetDouble()))
+                {
+                    Assert.Fail($"{Describe(path)}: expected a whole number but was {Format(value)}");
+                }
+            }
+
+            /// <summary>There is no value: undefined in JavaScript. Null is a value.</summary>
+            public static void Undefined(JsonElement actual, params object[] path)
+            {
+                if (TryAt(actual, path, out JsonElement value))
+                {
+                    Assert.Fail($"{Describe(path)}: expected no value but was {Format(value)}");
+                }
+            }
+
+            /// <summary>The string contains the text, or the array has the value. Compared like Chai's include, with ===.</summary>
+            /// <param name="expectedJson">A string, number, boolean or null as JSON.</param>
+            public static void Includes(string expectedJson, JsonElement actual, params object[] path)
+            {
+                JsonElement value = At(actual, path);
+                using JsonDocument expected = JsonDocument.Parse(expectedJson);
+                bool found = (value.ValueKind, expected.RootElement.ValueKind) switch
+                {
+                    (JsonValueKind.String, JsonValueKind.String) => value.GetString()!.Contains(expected.RootElement.GetString()!, StringComparison.Ordinal),
+                    (JsonValueKind.Array, _) => value.EnumerateArray().Any(item => JsonElement.DeepEquals(item, expected.RootElement)),
+                    _ => false,
+                };
+
+                if (!found)
+                {
+                    Assert.Fail($"{Describe(path)}: expected {Format(value)} to include {expectedJson}");
+                }
+            }
+
+            /// <summary>The value is one of the values, each a string, number, boolean or null as JSON.</summary>
+            public static void OneOf(string[] expectedJson, JsonElement actual, params object[] path)
+            {
+                JsonElement value = At(actual, path);
+                if (!expectedJson.Any(json => { using JsonDocument expected = JsonDocument.Parse(json); return JsonElement.DeepEquals(expected.RootElement, value); }))
+                {
+                    Assert.Fail($"{Describe(path)}: expected one of {string.Join(", ", expectedJson)} but was {Format(value)}");
+                }
+            }
+
             /// <summary>The string, array or object has at least one character, element or property.</summary>
             public static void NotEmpty(JsonElement actual, params object[] path)
             {

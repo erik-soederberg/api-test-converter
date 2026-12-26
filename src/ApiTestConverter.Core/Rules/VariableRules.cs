@@ -95,6 +95,70 @@ internal static class VariableRules
         _ => "environment",
     };
 
+    /// <summary>
+    /// Names of the variables that a script reads with <c>get</c> or <c>has</c>, also the legacy <c>environment.x</c>.
+    /// <paramref name="unknown"/> is true if the script may read a variable whose name is not a constant,
+    /// as in <c>pm.environment.get(name)</c> or <c>pm.environment.toObject()</c>.
+    /// </summary>
+    public static HashSet<string> ReadIn(string? script, out bool unknown)
+    {
+        var read = new HashSet<string>(StringComparer.Ordinal);
+        unknown = false;
+        if (string.IsNullOrWhiteSpace(script))
+        {
+            return read;
+        }
+
+        if (Parse(script) is not { } ast)
+        {
+            unknown = true;
+            return read;
+        }
+
+        foreach (var node in SelfAndDescendants(ast))
+        {
+            switch (node)
+            {
+                case CallExpression { Callee: var callee } call
+                    when IsScopeMethod(callee, "get") || IsScopeMethod(callee, "has")
+                        || IsLegacyMethod(callee, "getEnvironmentVariable", "getGlobalVariable"):
+                    if (call.Arguments.Count > 0 && JsonLiteral.String(call.Arguments[0]) is { } name)
+                    {
+                        read.Add(name);
+                    }
+                    else
+                    {
+                        unknown = true;
+                    }
+
+                    break;
+
+                case CallExpression { Callee: var all } when IsScopeMethod(all, "toObject"):
+                    unknown = true;
+                    break;
+
+                // environment.x and globals["x"] (legacy)
+                case MemberExpression { Object: Identifier { Name: "environment" or "globals" } } legacy:
+                    if (legacy is { Computed: false, Property: Identifier property })
+                    {
+                        read.Add(property.Name);
+                    }
+                    else if (legacy.Computed && legacy.Property is StringLiteral key)
+                    {
+                        read.Add(key.Value);
+                    }
+                    else
+                    {
+                        unknown = true;
+                    }
+
+                    break;
+            }
+        }
+
+        return read;
+    }
+
     /// <summary>Names of all variables that are set anywhere in <paramref name="ast"/>.</summary>
     public static HashSet<string> ChangedIn(Node ast) =>
         SelfAndDescendants(ast)

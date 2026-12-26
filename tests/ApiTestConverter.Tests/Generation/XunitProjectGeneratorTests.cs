@@ -173,6 +173,8 @@ public class XunitProjectGeneratorTests
                     pm.expect(pm.response.json().items).to.not.be.empty;
                     pm.expect(pm.response.json().total).to.be.above(0.5);
                     pm.expect(pm.response.json().items).to.have.length.of.at.least(1);
+                    pm.expect(pm.response.json().code).to.match(/^"[A-Z]+\d"$/i);
+                    pm.expect(pm.response.json().status).to.be.oneOf(["open", "closed"]);
                 });
                 """),
         };
@@ -187,6 +189,8 @@ public class XunitProjectGeneratorTests
         Assert.Contains("JsonAssert.NotEmpty(response.Json, \"items\");", tests);
         Assert.Contains("JsonAssert.Compare(Comparison.Above, 0.5, response.Json, \"total\");", tests);
         Assert.Contains("JsonAssert.CompareLength(Comparison.AtLeast, 1, response.Json, \"items\");", tests);
+        Assert.Contains("Assert.Matches(new Regex(@\"^\"\"[A-Z]+\\d\"\"$\", RegexOptions.ECMAScript | RegexOptions.IgnoreCase), JsonAssert.TextAt(response.Json, \"code\"));", tests);
+        Assert.Contains("JsonAssert.OneOf([\"\\\"open\\\"\", \"\\\"closed\\\"\"], response.Json, \"status\");", tests);
         Assert.Equal(0, project.TodoCount);
         Assert.All(CSharpFiles(project), file => Assert.DoesNotContain(Parse(file).GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error));
     }
@@ -325,6 +329,29 @@ public class XunitProjectGeneratorTests
     }
 
     [Fact]
+    public void Check_that_saves_a_variable_for_a_later_request_is_converted()
+    {
+        var create = Request("Create") with
+        {
+            Scripts = new TestScripts(null, """
+                pm.test("Created", function () {
+                    pm.response.to.have.status(201);
+                    pm.collectionVariables.set("id", pm.response.json().id);
+                });
+                """),
+        };
+        var get = Request("Get") with { Url = "{{baseUrl}}/api/{{id}}" };
+
+        var project = _generator.Generate(Suite(create, get));
+        var tests = Content(project, "FolderTests.cs");
+
+        Assert.Equal(new[] { "Create" }, project.SharedRequestNames);
+        Assert.Contains("Check(\"Created\", () => Assert.Equal(201, response.StatusCode))", tests);
+        Assert.Contains("// Done by the tests that need the value: pm.collectionVariables.set(\"id\", pm.response.json().id);", tests);
+        Assert.Equal(0, project.TodoCount);
+    }
+
+    [Fact]
     public async Task Test_of_a_shared_request_checks_the_shared_response()
     {
         var project = await GenerateDemoAsync();
@@ -383,6 +410,19 @@ public class XunitProjectGeneratorTests
 
         Assert.Empty(project.SharedRequestNames);
         Assert.DoesNotContain(project.Files, f => f.Path.Contains("SharedRequests", StringComparison.Ordinal));
+        Assert.Contains("// Not needed, nothing in the collection reads the variable: pm.collectionVariables.set(\"id\", pm.response.json().id);", Content(project, "FolderTests.cs"));
+        Assert.Equal(0, project.TodoCount);
+    }
+
+    [Theory]
+    [InlineData("console.log(pm.collectionVariables.get(\"id\"));")]
+    [InlineData("const name = \"id\"; console.log(pm.collectionVariables.get(name));")]
+    public void Saving_a_variable_that_a_script_may_read_is_kept_as_todo(string preRequest)
+    {
+        var reader = Request("B") with { Scripts = new TestScripts(preRequest, null) };
+
+        var project = _generator.Generate(Suite(Request("A") with { Scripts = Saves("id") }, reader));
+
         Assert.Contains("// TODO: Test script from the request is not converted:", Content(project, "FolderTests.cs"));
     }
 

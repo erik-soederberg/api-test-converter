@@ -202,6 +202,137 @@ public class ScriptConverterTests
         Assert.Equal(new JsonEquals(path, "7"), OnlyAssertion("pm.response.to.have.jsonBody(\"data.items[0].id\", 7);"));
     }
 
+    // ----- Chains and more matchers -----
+
+    [Theory]
+    [InlineData("pm.expect(pm.response.json().items).to.be.an(\"array\").that.is.not.empty;", "array")]
+    [InlineData("pm.expect(pm.response.json().items).to.be.an(\"array\").and.not.empty;", "array")]
+    [InlineData("pm.expect(pm.response.json().items).to.exist.and.to.not.be.empty;", "exist")]
+    public void Chain_gives_one_assertion_per_matcher(string body, string first)
+    {
+        Assertion expected = first == "array" ? new JsonIsType(Path("items"), "array") : new JsonPresent(Path("items"), Presence.Exists);
+
+        var check = SingleCheck($"pm.test(\"Check\", function () {{ {body} }});");
+
+        Assert.Equal(new Assertion[] { expected, new JsonNotEmpty(Path("items")) }, check.Assertions);
+    }
+
+    [Fact]
+    public void Message_argument_is_left_out_and_length_chain_follows_a_type()
+    {
+        var check = SingleCheck("pm.test(\"Name\", () => { pm.expect(pm.response.json().name).to.be.a('string').and.to.have.lengthOf.at.least(1, \"Value should not be empty\"); });");
+
+        Assert.Equal(new Assertion[] { new JsonIsType(Path("name"), "string"), new JsonLengthCompare(Path("name"), Comparison.AtLeast, 1) }, check.Assertions);
+    }
+
+    [Fact]
+    public void Property_with_a_value_checks_both_and_makes_the_value_the_subject()
+    {
+        var check = SingleCheck("pm.test(\"Ok\", () => { pm.expect(pm.response.json()).to.have.property(\"success\", true); pm.expect(pm.response.json()).to.have.property(\"count\").that.is.above(0); });");
+
+        Assert.Equal(
+            new Assertion[]
+            {
+                new JsonHasProperty(Root, "success"), new JsonEquals(Path("success"), "true"),
+                new JsonHasProperty(Root, "count"), new JsonCompare(Path("count"), Comparison.Above, 0),
+            },
+            check.Assertions);
+    }
+
+    [Fact]
+    public void Within_is_at_least_and_at_most()
+    {
+        var check = SingleCheck("pm.test(\"Score\", () => { pm.expect(pm.response.json().score).to.be.within(0, 1); });");
+
+        Assert.Equal(new Assertion[] { new JsonCompare(Path("score"), Comparison.AtLeast, 0), new JsonCompare(Path("score"), Comparison.AtMost, 1) }, check.Assertions);
+    }
+
+    [Theory]
+    [InlineData("pm.expect(pm.response.json().message).to.include('created');", "\"created\"")]
+    [InlineData("pm.expect(pm.response.json().tags).to.contain(7);", "7")]
+    public void Json_value_includes_a_text_or_an_element(string body, string expected)
+    {
+        Assert.Equal(new JsonIncludes(Path(body.Contains("message") ? "message" : "tags"), expected), OnlyAssertion(body));
+    }
+
+    [Fact]
+    public void Json_value_is_one_of_several_or_undefined()
+    {
+        Assert.Equal(new JsonOneOf(Path("status"), ["\"queued\"", "\"done\"", "1", "null"]), OnlyAssertion("pm.expect(pm.response.json().status).to.be.oneOf(['queued', 'done', 1, null]);"));
+        Assert.Equal(new JsonUndefined(Path("password")), OnlyAssertion("pm.expect(pm.response.json().password).to.be.undefined;"));
+    }
+
+    [Fact]
+    public void Status_in_a_list_of_codes()
+    {
+        Assert.Equal(new StatusOneOf([200, 429]), OnlyAssertion("pm.expect([200, 429]).to.include(pm.response.code);"));
+    }
+
+    [Fact]
+    public void Response_assertions_can_be_chained()
+    {
+        var check = SingleCheck("pm.test(\"Ok\", () => { pm.response.to.have.status(200).and.to.have.header(\"Location\"); });");
+
+        Assert.Equal(new Assertion[] { new StatusEquals(200), new HeaderExists("Location") }, check.Assertions);
+    }
+
+    // ----- Legacy forms (RealWorld collection) -----
+
+    [Fact]
+    public void Legacy_property_type_integer_and_regex_checks_with_a_fallback_alias()
+    {
+        var script = """
+            var responseJSON = JSON.parse(responseBody);
+            tests["Has article"] = responseJSON.hasOwnProperty("article");
+            var article = responseJSON.article || {};
+            tests["Has title"] = article.hasOwnProperty("title");
+            tests["Tags is an array"] = Array.isArray(article.tagList);
+            tests["Count is an integer"] = Number.isInteger(article.favoritesCount);
+            tests["Created is ISO"] = /^\d{4,}-[01]\d$/i.test(article.createdAt);
+            """;
+
+        var conversion = ScriptConverter.Convert(script);
+
+        Assert.Null(conversion.Remaining);
+        Assert.Equal(
+            new Assertion[]
+            {
+                new JsonHasProperty(Root, "article"),
+                new JsonHasProperty(Path("article"), "title"),
+                new JsonIsType(Path("article", "tagList"), "array"),
+                new JsonIsInteger(Path("article", "favoritesCount")),
+                new JsonMatches(Path("article", "createdAt"), "^\\d{4,}-[01]\\d$", IgnoreCase: true, Multiline: false),
+            },
+            conversion.Checks.SelectMany(c => c.Assertions));
+    }
+
+    [Fact]
+    public void Condition_in_a_local_is_a_check()
+    {
+        var conversion = ScriptConverter.Convert("var is200Response = responseCode.code === 200;\ntests[\"Status\"] = is200Response;");
+
+        Assert.Equal(new StatusEquals(200), Assert.Single(Assert.Single(conversion.Checks).Assertions));
+    }
+
+    [Fact]
+    public void Chai_match_is_a_regex_check()
+    {
+        Assert.Equal(new JsonMatches(Path("id"), "^[a-f0-9]+$", false, false), OnlyAssertion("pm.expect(pm.response.json().id).to.match(/^[a-f0-9]+$/);"));
+    }
+
+    [Theory]
+    [InlineData("var user = pm.response.json().user || {};\npm.test(\"Check\", () => { pm.expect(user.password).to.be.undefined; });")]
+    [InlineData("var user = pm.response.json().user || {};\npm.test(\"Check\", () => { pm.expect(user.bio).to.not.be.null; });")]
+    [InlineData("tests[\"Id\"] = /^\\d+$/y.test(pm.response.json().id);")]
+    [InlineData("tests[\"Id\"] = /a.b/s.test(pm.response.json().id);")]
+    public void Legacy_forms_that_would_change_meaning_are_not_converted(string script)
+    {
+        var conversion = ScriptConverter.Convert(script);
+
+        Assert.Empty(conversion.Checks);
+        Assert.Single(conversion.UnconvertedChecks);
+    }
+
     // ----- Variables (D2, D4) -----
 
     [Theory]
@@ -270,12 +401,17 @@ public class ScriptConverterTests
     [InlineData("pm.expect(pm.response.text()).to.eql(expected);")]
     [InlineData("pm.expect(pm.response.json().id).to.not.exist;")]
     [InlineData("pm.expect(pm.response.json().id).to.not.not.be.null;")]
-    [InlineData("pm.expect(pm.response.json().id).to.be.undefined;")]
     [InlineData("pm.expect(pm.response.json().items).to.be.empty;")]
     [InlineData("pm.expect(pm.response.json().items).to.have.length.eql(2);")]
     [InlineData("pm.expect(pm.response.json().items).to.not.have.length.above(2);")]
     [InlineData("pm.expect(pm.response.json().total).to.be.above(max);")]
-    [InlineData("pm.expect(pm.response.json().status).to.be.oneOf([\"a\", \"b\"]);")]
+    [InlineData("pm.expect(pm.response.json().status).to.be.oneOf([{ a: 1 }]);")]
+    [InlineData("pm.expect(pm.response.json()).to.have.property(\"a\", { b: 1 });")]
+    [InlineData("pm.expect(pm.response.json()).to.not.have.property(\"a\");")]
+    [InlineData("pm.expect(pm.response.json().tags).to.include({ a: 1 });")]
+    [InlineData("pm.expect(pm.response.json().id).to.not.be.null.and.be.a(\"string\");")]
+    [InlineData("pm.expect([200, code]).to.include(pm.response.code);")]
+    [InlineData("pm.expect(pm.response.json().id).to.be.a(\"string\").and.foo;")]
     [InlineData("pm.expect(pm.response.code).to.be.oneOf([200, code]);")]
     [InlineData("pm.response.to.not.be.json;")]
     [InlineData("pm.response.to.have.jsonBody(\"items.0.id\");")]
@@ -360,6 +496,49 @@ public class ScriptConverterTests
 
         Assert.Equal(script, conversion.Remaining);
         Assert.Empty(conversion.UnconvertedChecks);
+    }
+
+    [Fact]
+    public void Check_that_saves_a_handled_variable_is_converted_and_the_save_is_handled_elsewhere()
+    {
+        var script = """
+            pm.test("Created", function () {
+                const json = pm.response.json();
+                pm.expect(json.id).to.be.a("number");
+                pm.environment.set("ticketId", json.id);
+            });
+            """;
+
+        var conversion = ScriptConverter.Convert(script, new HashSet<string> { "ticketId" });
+
+        Assert.Null(conversion.Remaining);
+        Assert.Equal(new JsonIsType(Path("id"), "number"), Assert.Single(Assert.Single(conversion.Checks).Assertions));
+        Assert.Equal(new HandledStatement("ticketId", "pm.environment.set(\"ticketId\", json.id);"), Assert.Single(conversion.HandledElsewhere));
+    }
+
+    [Fact]
+    public void Check_that_only_saves_a_handled_variable_checks_that_the_body_is_json()
+    {
+        var script = "pm.test(\"Save id\", function () { var json = pm.response.json(); pm.environment.set(\"id\", json.id); });";
+
+        var conversion = ScriptConverter.Convert(script, new HashSet<string> { "id" });
+
+        Assert.Equal(new BodyIsJson(), Assert.Single(Assert.Single(conversion.Checks).Assertions));
+        Assert.Single(conversion.HandledElsewhere);
+    }
+
+    [Theory]
+    [InlineData("pm.environment.set(\"other\", json.id);")]
+    [InlineData("pm.environment.set(\"ticketId\", json.id + 1);")]
+    public void Check_that_saves_another_variable_or_a_computed_value_is_not_converted(string save)
+    {
+        var script = $"pm.test(\"Created\", function () {{ const json = pm.response.json(); pm.expect(json.id).to.be.a(\"number\"); {save} }});";
+
+        var conversion = ScriptConverter.Convert(script, new HashSet<string> { "ticketId" });
+
+        Assert.Empty(conversion.Checks);
+        Assert.Empty(conversion.HandledElsewhere);
+        Assert.Single(conversion.UnconvertedChecks);
     }
 
     // ----- Response time with a limit in a variable -----

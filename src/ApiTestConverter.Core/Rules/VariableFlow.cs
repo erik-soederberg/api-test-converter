@@ -21,6 +21,8 @@ public sealed partial class VariableFlow
 {
     private readonly Dictionary<TestRequest, List<VariableNeed>> _needs = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TestRequest, HashSet<string>> _shared = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<string> _read = new(StringComparer.Ordinal);
+    private bool _readsUnknown;
 
     private VariableFlow()
     {
@@ -36,6 +38,12 @@ public sealed partial class VariableFlow
     /// <summary>Variables that <paramref name="request"/> saves and that other requests need.</summary>
     public IReadOnlySet<string> SharedBy(TestRequest request) =>
         _shared.TryGetValue(request, out var variables) ? variables : new HashSet<string>();
+
+    /// <summary>
+    /// Whether anything in the suite may read <paramref name="variable"/>: a <c>{{name}}</c> in a request, a variable
+    /// value or a script, or a script that reads it. If not, saving it changes no test.
+    /// </summary>
+    public bool IsRead(string variable) => _readsUnknown || _read.Contains(variable);
 
     /// <summary>Analyzes a suite.</summary>
     /// <param name="suite">The suite, with requests in the order Postman runs them.</param>
@@ -76,7 +84,39 @@ public sealed partial class VariableFlow
         }
 
         flow.Producers = order.Where(flow._shared.ContainsKey).ToList();
+        flow.FindReads(suite);
         return flow;
+    }
+
+    private void FindReads(TestSuite suite)
+    {
+        var scripts = new List<TestScripts> { suite.Scripts };
+        var texts = suite.Variables.Select(v => v.Value).ToList();
+
+        foreach (var group in suite.Groups)
+        {
+            scripts.Add(group.Scripts);
+            foreach (var request in group.Requests)
+            {
+                scripts.Add(request.Scripts);
+                texts.AddRange(
+                [
+                    request.Url,
+                    request.Body?.Content ?? "",
+                    .. request.Headers.Concat(request.Body?.Fields ?? []).SelectMany(h => new[] { h.Name, h.Value }),
+                    .. request.Auth.Parameters.Values,
+                ]);
+            }
+        }
+
+        foreach (var script in scripts.SelectMany(s => new[] { s.PreRequest, s.Test }).OfType<string>())
+        {
+            texts.Add(script);
+            _read.UnionWith(VariableRules.ReadIn(script, out var unknown));
+            _readsUnknown |= unknown;
+        }
+
+        _read.UnionWith(texts.SelectMany(text => Reference().Matches(text ?? "")).Select(m => m.Groups["name"].Value));
     }
 
     private void Add(TestRequest request, VariableNeed need)
@@ -113,8 +153,10 @@ public sealed partial class VariableFlow
         ];
 
         var inRequest = texts.SelectMany(text => Reference().Matches(text ?? "")).Select(m => m.Groups["name"].Value);
+        // Every saved variable counts as handled here, so a check that also saves a variable is seen;
+        // which saves really are handled is not known until the flow is done.
         var inChecks = scripts
-            .SelectMany(s => ScriptConverter.Convert(s.Test).Checks)
+            .SelectMany(s => ScriptConverter.Convert(s.Test, VariableRules.ChangedIn(s.Test)).Checks)
             .SelectMany(check => check.Assertions)
             .OfType<JsonEqualsVariable>()
             .Select(assertion => assertion.Variable);

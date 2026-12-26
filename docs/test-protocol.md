@@ -128,13 +128,35 @@ One row for each problem, also for small ones such as an unclear sentence.
 
 ## After fixes
 
-Date:
-Version:
+Date: 23 December 2026 (A)\
+Version: `0.2.0+5c401a34e409c3f38407baa3bfed289d85838c40`
 
 | | A | B | C |
 | --- | --- | --- | --- |
-| Converted by rules | | | |
-| Left as TODO, rules only | | | |
-| Tests passed / failed, rules only | | | |
-| Converted by AI | | | not tested |
-| Tests passed / failed, with AI | | | not tested |
+| Converted by rules | 41 (72 %) | | |
+| Left as TODO, rules only | 16 (28 %) | | |
+| Tests passed / failed, rules only | 9 / 6 | | |
+| Converted by AI | 16 (28 %) | | not tested |
+| Tests passed / failed, with AI | 15 / 0 | | not tested |
+
+### A: what changed
+
+| | 0.1.0 | 0.2.0 |
+| --- | --- | --- |
+| Checks converted by rules | 26 | 41 |
+| Checks converted by AI | 12 | 16 |
+| Checks left as TODO, with AI | 19 | 0 |
+| Requests that the AI was asked about | 15 | 7 |
+| Input tokens (of which cached) | 181,028 (117,711) | 50,353 (29,946) |
+| Output tokens | 42,174 | 12,049 |
+| Time with AI | 6 min 44 s | 1 min 58 s |
+| Tests passed / failed, with AI | 8 / 7 | 15 / 0 |
+
+Without AI, the same six tests still fail: the pre-request script that creates the test data needs the AI. With AI,
+every test passes. One TODO is left in the code: the script can read values from a Newman data file, which xUnit
+does not have, so the converted setup always uses the values that the script uses without such a file.
+
+The code from the AI was read by hand. It uses `Assert.Equal` and the project's assertions, and no functions that
+imitate JavaScript. The four schemas from the variable are written as one assertion per field. The date format
+`yyyy-MM-dd` is checked too, which may be stricter than Postman's schema validator. The AI code has not yet been
+tested against a broken API, as the demo collection was.

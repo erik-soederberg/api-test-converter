@@ -25,9 +25,26 @@ public class ScriptConverterTests
     }
 
     [Fact]
-    public void Response_ok_means_a_2xx_status()
+    public void Response_ok_means_status_200_and_success_means_2xx_as_in_postman()
     {
-        Assert.Equal(new StatusIsSuccess(), OnlyAssertion("pm.response.to.be.ok;"));
+        Assert.Equal(new StatusEquals(200), OnlyAssertion("pm.response.to.be.ok;"));
+        Assert.Equal(new StatusIsSuccess(), OnlyAssertion("pm.response.to.be.success;"));
+    }
+
+    [Theory]
+    [InlineData("pm.expect(pm.response).to.have.status(201);")]
+    [InlineData("pm.expect(pm.response).to.be.status(201);")]
+    public void Expect_on_the_response_is_the_same_as_the_response_itself(string body)
+    {
+        Assert.Equal(new StatusEquals(201), OnlyAssertion(body));
+    }
+
+    [Theory]
+    [InlineData("pm.expect(pm.response.code).to.be.oneOf([200, 201, 204]);")]
+    [InlineData("pm.expect(responseCode.code).to.be.oneOf([200,201,204]);")]
+    public void Status_one_of_several_codes(string body)
+    {
+        Assert.Equal(new StatusOneOf([200, 201, 204]), OnlyAssertion(body));
     }
 
     // ----- Headers (D14) -----
@@ -120,6 +137,71 @@ public class ScriptConverterTests
         Assert.Equal(new JsonEquals(Root, "{\"id\":1,\"full name\":\"Anna\",\"tags\":[\"a\",null],\"score\":-1.5,\"ok\":false}"), assertion);
     }
 
+    // ----- Presence, emptiness and comparisons -----
+
+    [Theory]
+    [InlineData("pm.expect(pm.response.json().id).to.exist;", Presence.Exists)]
+    [InlineData("pm.expect(pm.response.json().id).to.not.be.null;", Presence.NotNull)]
+    [InlineData("pm.expect(pm.response.json().id).not.to.be.null;", Presence.NotNull)]
+    [InlineData("pm.expect(pm.response.json().id).to.be.not.undefined;", Presence.Defined)]
+    public void Json_value_is_there(string body, Presence presence)
+    {
+        Assert.Equal(new JsonPresent(Path("id"), presence), OnlyAssertion(body));
+    }
+
+    [Theory]
+    [InlineData("pm.expect(pm.response.headers.get(\"Location\")).to.exist;")]
+    [InlineData("pm.expect(pm.response.headers.get(\"Location\")).to.not.be.undefined;")]
+    public void Header_is_there(string body)
+    {
+        Assert.Equal(new HeaderExists("Location"), OnlyAssertion(body));
+    }
+
+    [Fact]
+    public void Json_value_is_not_empty()
+    {
+        Assert.Equal(new JsonNotEmpty(Path("items")), OnlyAssertion("pm.expect(pm.response.json().items).to.not.be.empty;"));
+    }
+
+    [Theory]
+    [InlineData("pm.expect(pm.response.json().total).to.be.above(0);", Comparison.Above)]
+    [InlineData("pm.expect(pm.response.json().total).to.be.greaterThan(0);", Comparison.Above)]
+    [InlineData("pm.expect(pm.response.json().total).to.be.at.least(0);", Comparison.AtLeast)]
+    [InlineData("pm.expect(pm.response.json().total).to.be.lte(0);", Comparison.AtMost)]
+    [InlineData("pm.expect(pm.response.json().total).to.be.below(0);", Comparison.Below)]
+    public void Json_number_is_compared(string body, Comparison comparison)
+    {
+        Assert.Equal(new JsonCompare(Path("total"), comparison, 0), OnlyAssertion(body));
+    }
+
+    [Theory]
+    [InlineData("pm.test(\"Some\", () => { pm.expect(pm.response.json().items.length).to.be.above(0); });")]
+    [InlineData("pm.test(\"Some\", () => { pm.expect(pm.response.json().items).to.have.length.above(0); });")]
+    [InlineData("pm.test(\"Some\", () => { pm.expect(pm.response.json().items).to.have.lengthOf.above(0); });")]
+    [InlineData("tests[\"Some\"] = JSON.parse(responseBody).items.length > 0;")]
+    public void Length_is_compared(string script)
+    {
+        Assert.Equal(new JsonLengthCompare(Path("items"), Comparison.Above, 0), Assert.Single(SingleCheck(script).Assertions));
+    }
+
+    [Theory]
+    [InlineData("pm.response.to.be.json;")]
+    [InlineData("pm.response.to.have.jsonBody();")]
+    [InlineData("pm.expect(pm.response).to.be.json;")]
+    public void Body_is_json(string body)
+    {
+        Assert.Equal(new BodyIsJson(), OnlyAssertion(body));
+    }
+
+    [Fact]
+    public void Json_body_with_a_path_means_the_path_is_there()
+    {
+        var path = new JsonPath([JsonPathSegment.Of("data"), JsonPathSegment.Of("items"), JsonPathSegment.Of(0), JsonPathSegment.Of("id")]);
+
+        Assert.Equal(new JsonPresent(path, Presence.Defined), OnlyAssertion("pm.response.to.have.jsonBody(\"data.items[0].id\");"));
+        Assert.Equal(new JsonEquals(path, "7"), OnlyAssertion("pm.response.to.have.jsonBody(\"data.items[0].id\", 7);"));
+    }
+
     // ----- Variables (D2, D4) -----
 
     [Theory]
@@ -186,6 +268,19 @@ public class ScriptConverterTests
     [InlineData("pm.response.to.have.jsonSchema(schema);")]
     [InlineData("pm.response.to.have.status(\"OK\");")]
     [InlineData("pm.expect(pm.response.text()).to.eql(expected);")]
+    [InlineData("pm.expect(pm.response.json().id).to.not.exist;")]
+    [InlineData("pm.expect(pm.response.json().id).to.not.not.be.null;")]
+    [InlineData("pm.expect(pm.response.json().id).to.be.undefined;")]
+    [InlineData("pm.expect(pm.response.json().items).to.be.empty;")]
+    [InlineData("pm.expect(pm.response.json().items).to.have.length.eql(2);")]
+    [InlineData("pm.expect(pm.response.json().items).to.not.have.length.above(2);")]
+    [InlineData("pm.expect(pm.response.json().total).to.be.above(max);")]
+    [InlineData("pm.expect(pm.response.json().status).to.be.oneOf([\"a\", \"b\"]);")]
+    [InlineData("pm.expect(pm.response.code).to.be.oneOf([200, code]);")]
+    [InlineData("pm.response.to.not.be.json;")]
+    [InlineData("pm.response.to.have.jsonBody(\"items.0.id\");")]
+    [InlineData("pm.response.to.have.jsonBody(\"items['id']\");")]
+    [InlineData("pm.expect(pm.response.responseTime).to.be.above(5);")]
     public void Unknown_assertions_are_not_converted(string body)
     {
         var script = $"pm.test(\"Check\", function () {{ {body} }});";
@@ -286,6 +381,7 @@ public class ScriptConverterTests
     [InlineData("pm.variables.set(\"maxTime\", 1);\npm.test(\"Fast\", () => { pm.expect(pm.response.responseTime).to.be.below(Number(pm.variables.get(\"maxTime\"))); });")]
     [InlineData("const max = Number(pm.variables.get(\"maxTime\")) * 2;\npm.test(\"Fast\", () => { pm.expect(pm.response.responseTime).to.be.below(max); });")]
     [InlineData("pm.test(`Fast ${Date.now()}`, () => { pm.expect(pm.response.responseTime).to.be.below(500); });")]
+    [InlineData("tests[\"Positive\"] = pm.response.json().total > 0;")]
     public void Limit_or_name_that_is_not_just_a_variable_is_not_converted(string script)
     {
         var conversion = ScriptConverter.Convert(script);

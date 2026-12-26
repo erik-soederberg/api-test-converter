@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Acornima.Ast;
 
 namespace ApiTestConverter.Core.Rules;
@@ -11,12 +12,34 @@ internal static class AssertionRules
 {
     /// <summary>
     /// Chai's language chains: words that only make an assertion readable, such as "to" and "be".
-    /// "not" is left out on purpose: a negated assertion is not converted.
+    /// "not" is left out on purpose: only a few matchers handle it, see <see cref="Matcher"/>.
     /// </summary>
     private static readonly HashSet<string> ChainWords =
         ["to", "be", "been", "is", "that", "which", "and", "has", "have", "with", "at", "of", "same", "but", "does", "still", "also", "a", "an"];
 
     private static readonly HashSet<string> JsonTypes = ["string", "number", "boolean", "object", "array", "null"];
+
+    /// <summary>Chai's number comparisons and their aliases.</summary>
+    private static readonly Dictionary<string, Comparison> Comparisons = new(StringComparer.Ordinal)
+    {
+        ["above"] = Comparison.Above,
+        ["gt"] = Comparison.Above,
+        ["greaterThan"] = Comparison.Above,
+        ["least"] = Comparison.AtLeast,
+        ["gte"] = Comparison.AtLeast,
+        ["greaterThanOrEqual"] = Comparison.AtLeast,
+        ["below"] = Comparison.Below,
+        ["lt"] = Comparison.Below,
+        ["lessThan"] = Comparison.Below,
+        ["most"] = Comparison.AtMost,
+        ["lte"] = Comparison.AtMost,
+        ["lessThanOrEqual"] = Comparison.AtMost,
+    };
+
+    /// <summary>The words of a chain such as <c>to.not.have.length.above</c>, apart from the matcher.</summary>
+    /// <param name="Negated">The chain has "not".</param>
+    /// <param name="OfLength">The chain has "length" before the matcher, so a comparison is made on the length.</param>
+    private readonly record struct Chain(bool Negated, bool OfLength);
 
     /// <summary>
     /// An assertion statement: <c>pm.response.to...</c> or <c>pm.expect(subject)...</c>.
@@ -36,7 +59,7 @@ internal static class AssertionRules
             current = member.Object;
         }
 
-        if (words.Count == 0 || words.Take(words.Count - 1).Any(w => !ChainWords.Contains(w)))
+        if (words.Count == 0 || ChainOf(words.Take(words.Count - 1).ToList()) is not { } chain)
         {
             return null;
         }
@@ -45,17 +68,37 @@ internal static class AssertionRules
 
         if (IsPmResponse(current))
         {
-            return ResponseMatcher(matcher, called, arguments);
+            return chain == default ? ResponseMatcher(matcher, called, arguments) : null;
         }
 
         if (current is CallExpression { Arguments.Count: 1 } expect && IsMember(expect.Callee, "pm", "expect"))
         {
+            // pm.expect(pm.response).to.have.status(200) is the same as pm.response.to.have.status(200).
+            if (IsPmResponse(expect.Arguments[0]))
+            {
+                return chain == default ? ResponseMatcher(matcher, called, arguments) : null;
+            }
+
             return SubjectOf(expect.Arguments[0], aliases) is { } subject
-                ? Matcher(subject, matcher, called, arguments, aliases)
+                ? Matcher(subject, matcher, called, arguments, chain, aliases)
                 : null;
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The chain words before the matcher, or <see langword="null"/> if one of them is not known.
+    /// "not" and "length" may each come once.
+    /// </summary>
+    private static Chain? ChainOf(IReadOnlyList<string> words)
+    {
+        var negated = words.Count(w => w == "not");
+        var ofLength = words.Count(w => w is "length" or "lengthOf");
+
+        return negated <= 1 && ofLength <= 1 && words.All(w => w is "not" or "length" or "lengthOf" || ChainWords.Contains(w))
+            ? new Chain(negated == 1, ofLength == 1)
+            : null;
     }
 
     /// <summary>
@@ -68,11 +111,24 @@ internal static class AssertionRules
         {
             case BinaryExpression { Operator: Acornima.Operator.StrictEquality or Acornima.Operator.Equality } equality:
                 // Either side may be the expected value: "code === 200" or "200 === code".
-                return (SubjectOf(equality.Left, aliases) is { } left ? Matcher(left, "eql", true, [equality.Right], aliases) : null)
-                    ?? (SubjectOf(equality.Right, aliases) is { } right ? Matcher(right, "eql", true, [equality.Left], aliases) : null);
+                return (SubjectOf(equality.Left, aliases) is { } left ? Matcher(left, "eql", true, [equality.Right], default, aliases) : null)
+                    ?? (SubjectOf(equality.Right, aliases) is { } right ? Matcher(right, "eql", true, [equality.Left], default, aliases) : null);
 
-            case BinaryExpression { Operator: Acornima.Operator.LessThan } less:
-                return SubjectOf(less.Left, aliases) is { } subject ? Matcher(subject, "below", true, [less.Right], aliases) : null;
+            // responseTime < 500, json.items.length > 0. A JSON value itself is left out: JavaScript turns
+            // the text "5" into a number in "json.count > 0", but Chai's above does not.
+            case BinaryExpression
+            {
+                Operator: Acornima.Operator.LessThan or Acornima.Operator.LessThanOrEqual
+                    or Acornima.Operator.GreaterThan or Acornima.Operator.GreaterThanOrEqual,
+            } comparison when SubjectOf(comparison.Left, aliases) is Subject.ResponseTime or Subject.JsonLength:
+                var matcher = comparison.Operator switch
+                {
+                    Acornima.Operator.LessThan => "below",
+                    Acornima.Operator.LessThanOrEqual => "most",
+                    Acornima.Operator.GreaterThan => "above",
+                    _ => "least",
+                };
+                return Matcher(SubjectOf(comparison.Left, aliases)!, matcher, true, [comparison.Right], default, aliases);
 
             // responseBody.has("x") or pm.response.text().includes("x")
             case CallExpression { Callee: MemberExpression { Computed: false, Property: Identifier { Name: "has" or "includes" } } callee, Arguments.Count: 1 } call
@@ -139,12 +195,65 @@ internal static class AssertionRules
                     ? new HeaderEquals(header, value)
                     : null;
 
-            case "ok" or "success" when !called:
+            // In Postman, ok is exactly 200 (with the reason "OK"); success is any 2xx.
+            case "ok" when !called:
+                return new StatusEquals(200);
+
+            case "success" when !called:
                 return new StatusIsSuccess();
+
+            // Postman parses the body; the Content-Type header is not checked.
+            case "json" when !called:
+            case "jsonBody" when called && arguments.Count == 0:
+                return new BodyIsJson();
+
+            // jsonBody("data.id") is lodash _.has: the path is there, also if the value is null.
+            case "jsonBody" when called && arguments.Count == 1:
+                return LodashPath(arguments[0]) is { } path ? new JsonPresent(path, Presence.Defined) : null;
+
+            // jsonBody("data.id", 7) is _.has and then _.isEqual: compared by content.
+            case "jsonBody" when called && arguments.Count == 2:
+                return LodashPath(arguments[0]) is { } valuePath && JsonLiteral.ToJson(arguments[1]) is { } expected
+                    ? new JsonEquals(valuePath, expected)
+                    : null;
 
             default:
                 return null;
         }
+    }
+
+    /// <summary>
+    /// A lodash path such as <c>"data.items[0].id"</c>, or <see langword="null"/>. Quoted names and names that are
+    /// only digits are left out: lodash then means a property or an index depending on the value.
+    /// </summary>
+    private static JsonPath? LodashPath(Expression expression)
+    {
+        if (JsonLiteral.String(expression) is not { Length: > 0 } text)
+        {
+            return null;
+        }
+
+        var segments = new List<JsonPathSegment>();
+        foreach (var part in text.Split('.'))
+        {
+            // A name, an index or both: "items", "[0]", "items[0][1]".
+            var match = Regex.Match(part, @"^([^\[\]""']*)((?:\[\d{1,9}\])*)$");
+            var name = match.Groups[1].Value;
+            var indexes = match.Groups[2].Value;
+            if (!match.Success || (name.Length == 0 && indexes.Length == 0) || (name.Length > 0 && name.All(char.IsAsciiDigit)))
+            {
+                return null;
+            }
+
+            if (name.Length > 0)
+            {
+                segments.Add(JsonPathSegment.Of(name));
+            }
+
+            segments.AddRange(Regex.Matches(indexes, @"\d+").Select(index => JsonPathSegment.Of(int.Parse(index.Value, System.Globalization.CultureInfo.InvariantCulture))));
+        }
+
+        return new JsonPath(segments);
     }
 
     /// <summary>Assertions on a subject: <c>pm.expect(subject).to.matcher(argument)</c>.</summary>
@@ -153,9 +262,26 @@ internal static class AssertionRules
         string matcher,
         bool called,
         IReadOnlyList<Expression> arguments,
+        Chain chain,
         Aliases aliases)
     {
         var argument = called && arguments.Count == 1 ? arguments[0] : null;
+
+        if (chain.Negated)
+        {
+            return called || chain.OfLength ? null : NegatedMatcher(subject, matcher);
+        }
+
+        if (Comparisons.TryGetValue(matcher, out var comparison) && argument is not null)
+        {
+            return Compared(subject, comparison, argument, chain, aliases);
+        }
+
+        // Chai's "length" only changes the comparisons; with any other matcher the meaning would change.
+        if (chain.OfLength)
+        {
+            return null;
+        }
 
         switch (matcher)
         {
@@ -186,11 +312,17 @@ internal static class AssertionRules
                     _ => null,
                 };
 
-            case "below" or "lessThan" or "lt" when argument is not null:
-                return (subject, JsonLiteral.Number(argument), aliases.NumberVariable(argument)) switch
+            case "oneOf" when argument is ArrayExpression list:
+                var codes = list.Elements.Select(e => e is null ? null : JsonLiteral.Integer(e)).ToList();
+                return subject is Subject.StatusCode && codes.Count > 0 && codes.All(c => c is not null)
+                    ? new StatusOneOf([.. codes.Select(c => c!.Value)])
+                    : null;
+
+            case "exist" when !called:
+                return subject switch
                 {
-                    (Subject.ResponseTime, { } ms, _) => new ResponseTimeBelow(ms),
-                    (Subject.ResponseTime, _, { } limit) => new ResponseTimeBelowVariable(limit),
+                    Subject.Json json => new JsonPresent(json.Path, Presence.Exists),
+                    Subject.Header header => new HeaderExists(header.Name),
                     _ => null,
                 };
 
@@ -220,6 +352,39 @@ internal static class AssertionRules
             default:
                 return null;
         }
+    }
+
+    /// <summary>
+    /// The few negated assertions that say a value is there: <c>to.not.be.null</c>, <c>to.not.be.undefined</c>
+    /// and <c>to.not.be.empty</c>. Any other negation is not converted.
+    /// </summary>
+    private static Assertion? NegatedMatcher(Subject subject, string matcher) => (subject, matcher) switch
+    {
+        (Subject.Json json, "null") => new JsonPresent(json.Path, Presence.NotNull),
+        (Subject.Json json, "undefined") => new JsonPresent(json.Path, Presence.Defined),
+        (Subject.Json json, "empty") => new JsonNotEmpty(json.Path),
+
+        // pm.response.headers.get("X") is undefined when the header is missing.
+        (Subject.Header header, "undefined") => new HeaderExists(header.Name),
+        _ => null,
+    };
+
+    /// <summary>A number comparison: on the response time, a JSON number or a length.</summary>
+    private static Assertion? Compared(Subject subject, Comparison comparison, Expression argument, Chain chain, Aliases aliases)
+    {
+        var number = JsonLiteral.Number(argument);
+
+        return (subject, chain.OfLength) switch
+        {
+            // Only "below" for the time: "at most" is another limit, and nobody asks for a slow response.
+            (Subject.ResponseTime, false) when comparison == Comparison.Below => number is { } ms
+                ? new ResponseTimeBelow(ms)
+                : aliases.NumberVariable(argument) is { } limit ? new ResponseTimeBelowVariable(limit) : null,
+            (Subject.Json json, false) when number is { } value => new JsonCompare(json.Path, comparison, value),
+            (Subject.Json json, true) when number is { } length => new JsonLengthCompare(json.Path, comparison, length),
+            (Subject.JsonLength counted, false) when number is { } length => new JsonLengthCompare(counted.Path, comparison, length),
+            _ => null,
+        };
     }
 
     /// <summary>What an expression refers to in the response, or <see langword="null"/>.</summary>

@@ -160,6 +160,38 @@ public class XunitProjectGeneratorTests
     }
 
     [Fact]
+    public void Presence_comparison_and_one_of_become_helper_calls()
+    {
+        var request = Request("A") with
+        {
+            Scripts = new TestScripts(null, """
+                pm.test("Checks", () => {
+                    pm.expect(pm.response.code).to.be.oneOf([200, 201]);
+                    pm.response.to.be.json;
+                    pm.expect(pm.response.json().id).to.exist;
+                    pm.expect(pm.response.json().note).to.not.be.null;
+                    pm.expect(pm.response.json().items).to.not.be.empty;
+                    pm.expect(pm.response.json().total).to.be.above(0.5);
+                    pm.expect(pm.response.json().items).to.have.length.of.at.least(1);
+                });
+                """),
+        };
+
+        var project = _generator.Generate(Suite(request));
+        var tests = Content(project, "FolderTests.cs");
+
+        Assert.Contains("Assert.Contains(response.StatusCode, new[] { 200, 201 });", tests);
+        Assert.Contains("ResponseAssert.IsJson(response);", tests);
+        Assert.Contains("JsonAssert.Exists(response.Json, \"id\");", tests);
+        Assert.Contains("JsonAssert.NotNull(response.Json, \"note\");", tests);
+        Assert.Contains("JsonAssert.NotEmpty(response.Json, \"items\");", tests);
+        Assert.Contains("JsonAssert.Compare(Comparison.Above, 0.5, response.Json, \"total\");", tests);
+        Assert.Contains("JsonAssert.CompareLength(Comparison.AtLeast, 1, response.Json, \"items\");", tests);
+        Assert.Equal(0, project.TodoCount);
+        Assert.All(CSharpFiles(project), file => Assert.DoesNotContain(Parse(file).GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error));
+    }
+
+    [Fact]
     public async Task Long_expected_json_is_a_formatted_constant()
     {
         var project = await GenerateDemoAsync();

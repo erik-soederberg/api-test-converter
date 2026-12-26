@@ -41,12 +41,19 @@ whole value. An assertion fails with a clear message if the path does not exist.
 - `JsonAssert.IsType("string", response.Json, "name")`: string, number, boolean, object, array or null.
 - `JsonAssert.HasProperty("name", response.Json)`
 - `JsonAssert.Length(3, response.Json, "items")`
+- `JsonAssert.Exists(response.Json, "id")`: there and not null (`to.exist`).
+  `JsonAssert.NotNull(response.Json, "id")`: not null, may be missing (`to.not.be.null`).
+  `JsonAssert.Defined(response.Json, "id")`: there, may be null (`to.not.be.undefined`).
+- `JsonAssert.NotEmpty(response.Json, "items")`: a string, array or object that is not empty.
+- `JsonAssert.Compare(Comparison.Above, 0, response.Json, "total")`: a number compared with a limit;
+  `Comparison` is `Above`, `AtLeast`, `Below` or `AtMost`. `JsonAssert.CompareLength(Comparison.AtLeast, 1, response.Json, "items")`
+  compares the length of an array or string.
 - `JsonAssert.At(response.Json, "items", 0)` gives the `JsonElement` at a path.
 - `JsonAssert.TextAt(response.Json, "name")` gives the value as a string.
 - `ResponseAssert.IsSuccess(response)`, `ResponseAssert.HasHeader("Name", response)`,
   `ResponseAssert.HeaderEquals("Name", "value", response)`,
   `ResponseAssert.HeaderContains("Name", "value", response)`, `ResponseAssert.TimeBelow(500, response)`,
-  `ResponseAssert.TimeBelowVariable("maxTime", response)`
+  `ResponseAssert.TimeBelowVariable("maxTime", response)`, `ResponseAssert.IsJson(response)` (the body is valid JSON)
 - `TextAssert.Equal("expected", response.Text)` ignores the kind of line breaks.
 - The normal xUnit assertions, such as `Assert.True`, `Assert.All` and `Assert.Contains`.
 

@@ -142,6 +142,17 @@ internal sealed class CheckCode(CodeWriter code)
     {
         StatusEquals status => $"Assert.Equal({status.Code}, {Response}.StatusCode)",
         StatusIsSuccess => $"ResponseAssert.IsSuccess({Response})",
+        StatusOneOf oneOf => $"Assert.Contains({Response}.StatusCode, new[] {{ {string.Join(", ", oneOf.Codes)} }})",
+        BodyIsJson => $"ResponseAssert.IsJson({Response})",
+        JsonPresent present => present.Presence switch
+        {
+            Presence.Exists => $"JsonAssert.Exists({Response}.Json{Path(present.Path)})",
+            Presence.NotNull => $"JsonAssert.NotNull({Response}.Json{Path(present.Path)})",
+            _ => $"JsonAssert.Defined({Response}.Json{Path(present.Path)})",
+        },
+        JsonNotEmpty notEmpty => $"JsonAssert.NotEmpty({Response}.Json{Path(notEmpty.Path)})",
+        JsonCompare compare => $"JsonAssert.Compare(Comparison.{compare.Comparison}, {Number(compare.Limit)}, {Response}.Json{Path(compare.Path)})",
+        JsonLengthCompare compare => $"JsonAssert.CompareLength(Comparison.{compare.Comparison}, {Number(compare.Limit)}, {Response}.Json{Path(compare.Path)})",
         HeaderExists header => $"ResponseAssert.HasHeader({CSharpCode.Literal(header.Name)}, {Response})",
         HeaderEquals header => $"ResponseAssert.HeaderEquals({CSharpCode.Literal(header.Name)}, {CSharpCode.Literal(header.Value)}, {Response})",
         HeaderContains header => $"ResponseAssert.HeaderContains({CSharpCode.Literal(header.Name)}, {CSharpCode.Literal(header.Value)}, {Response})",
@@ -156,6 +167,8 @@ internal sealed class CheckCode(CodeWriter code)
         TextContains text => $"Assert.Contains({CSharpCode.Literal(text.Expected)}, {Response}.Text)",
         _ => throw new NotSupportedException($"No C# for {assertion.GetType().Name}."),
     };
+
+    private static string Number(double value) => value.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>A short value inline; an object or array as a named constant.</summary>
     private string Expected(string json)

@@ -495,6 +495,9 @@ internal static class InfrastructureTemplates
                 }
             }
 
+            /// <summary>The body is valid JSON. As in Postman, the Content-Type header is not checked.</summary>
+            public static void IsJson(ApiResponse response) => _ = response.Json;
+
             public static void HasHeader(string name, ApiResponse response)
             {
                 if (response.Header(name) is null)
@@ -543,6 +546,15 @@ internal static class InfrastructureTemplates
         using System.Text.Json;
 
         namespace __NAMESPACE__.Infrastructure;
+
+        /// <summary>How a number is compared with a limit.</summary>
+        public enum Comparison
+        {
+            Above,
+            AtLeast,
+            Below,
+            AtMost,
+        }
 
         /// <summary>
         /// Assertions on JSON, compared by content: the order of properties and the formatting do not
@@ -633,6 +645,82 @@ internal static class InfrastructureTemplates
                 }
             }
 
+            /// <summary>The value is there and not null.</summary>
+            public static void Exists(JsonElement actual, params object[] path)
+            {
+                if (!TryAt(actual, path, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+                {
+                    Assert.Fail($"{Describe(path)}: expected a value but it is {(value.ValueKind == JsonValueKind.Null ? "null" : "missing")}.");
+                }
+            }
+
+            /// <summary>The value is not null. A missing value passes, as undefined is not null in JavaScript.</summary>
+            public static void NotNull(JsonElement actual, params object[] path)
+            {
+                if (TryAt(actual, path, out JsonElement value) && value.ValueKind == JsonValueKind.Null)
+                {
+                    Assert.Fail($"{Describe(path)}: expected a value that is not null.");
+                }
+            }
+
+            /// <summary>The value is there. Null passes, as null is not undefined in JavaScript.</summary>
+            public static void Defined(JsonElement actual, params object[] path)
+            {
+                if (!TryAt(actual, path, out _))
+                {
+                    Assert.Fail($"The response has no {Describe(path)}.");
+                }
+            }
+
+            /// <summary>The string, array or object has at least one character, element or property.</summary>
+            public static void NotEmpty(JsonElement actual, params object[] path)
+            {
+                JsonElement value = At(actual, path);
+                int? count = value.ValueKind switch
+                {
+                    JsonValueKind.String => value.GetString()!.Length,
+                    JsonValueKind.Array => value.GetArrayLength(),
+                    JsonValueKind.Object => value.EnumerateObject().Count(),
+                    _ => null,
+                };
+
+                if (count is null or 0)
+                {
+                    Assert.Fail($"{Describe(path)}: expected a string, array or object that is not empty but was {Format(value)}");
+                }
+            }
+
+            /// <summary>The number compares to <paramref name="limit"/>.</summary>
+            public static void Compare(Comparison comparison, double limit, JsonElement actual, params object[] path)
+            {
+                JsonElement value = At(actual, path);
+                if (value.ValueKind != JsonValueKind.Number)
+                {
+                    Assert.Fail($"{Describe(path)}: expected a number but was {Format(value)}");
+                }
+
+                Check(comparison, limit, value.GetDouble(), Describe(path));
+            }
+
+            /// <summary>The length of the array or string compares to <paramref name="limit"/>.</summary>
+            public static void CompareLength(Comparison comparison, double limit, JsonElement actual, params object[] path)
+            {
+                JsonElement value = At(actual, path);
+                int? length = value.ValueKind switch
+                {
+                    JsonValueKind.Array => value.GetArrayLength(),
+                    JsonValueKind.String => value.GetString()!.Length,
+                    _ => null,
+                };
+
+                if (length is null)
+                {
+                    Assert.Fail($"{Describe(path)}: expected an array or a string but was {Format(value)}");
+                }
+
+                Check(comparison, limit, length.Value, $"the length of {Describe(path)}");
+            }
+
             /// <summary>The value at a path, or a clear failure if the path does not exist.</summary>
             public static JsonElement At(JsonElement root, params object[] path)
             {
@@ -656,6 +744,55 @@ internal static class InfrastructureTemplates
                 }
 
                 return current;
+            }
+
+            /// <summary>
+            /// The value at a path, or false if the last property or index is missing: undefined in JavaScript.
+            /// A missing or null value earlier in the path fails, as reading a property of it does in JavaScript.
+            /// </summary>
+            private static bool TryAt(JsonElement root, object[] path, out JsonElement value)
+            {
+                if (path.Length == 0)
+                {
+                    value = root;
+                    return true;
+                }
+
+                value = default;
+                JsonElement parent = At(root, path[..^1]);
+                if (parent.ValueKind == JsonValueKind.Null)
+                {
+                    Assert.Fail($"{Describe(path[..^1])} is null.");
+                }
+
+                switch (path[^1])
+                {
+                    case string property when parent.ValueKind == JsonValueKind.Object:
+                        return parent.TryGetProperty(property, out value);
+
+                    case int index when parent.ValueKind == JsonValueKind.Array && index < parent.GetArrayLength():
+                        value = parent[index];
+                        return true;
+
+                    default:
+                        return false;
+                }
+            }
+
+            private static void Check(Comparison comparison, double limit, double actual, string what)
+            {
+                (bool passed, string words) = comparison switch
+                {
+                    Comparison.Above => (actual > limit, "above"),
+                    Comparison.AtLeast => (actual >= limit, "at least"),
+                    Comparison.Below => (actual < limit, "below"),
+                    _ => (actual <= limit, "at most"),
+                };
+
+                if (!passed)
+                {
+                    Assert.Fail($"{what}: expected {words} {limit} but was {actual}.");
+                }
             }
 
             private static string Describe(object[] path) =>

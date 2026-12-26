@@ -47,8 +47,19 @@ public abstract record Assertion;
 /// <summary>The status code is exactly <paramref name="Code"/>.</summary>
 public sealed record StatusEquals(int Code) : Assertion;
 
-/// <summary>The status code is 2xx (<c>pm.response.to.be.ok</c>).</summary>
+/// <summary>The status code is 2xx (<c>pm.response.to.be.success</c>).</summary>
 public sealed record StatusIsSuccess : Assertion;
+
+/// <summary>The status code is one of <paramref name="Codes"/> (<c>to.be.oneOf([200, 201])</c>).</summary>
+public sealed record StatusOneOf(IReadOnlyList<int> Codes) : Assertion
+{
+    public bool Equals(StatusOneOf? other) => other is not null && Codes.SequenceEqual(other.Codes);
+
+    public override int GetHashCode() => Codes.Count;
+}
+
+/// <summary>The body is valid JSON (<c>pm.response.to.be.json</c>). The Content-Type header is not checked.</summary>
+public sealed record BodyIsJson : Assertion;
 
 /// <summary>The response has the header.</summary>
 public sealed record HeaderExists(string Name) : Assertion;
@@ -82,6 +93,43 @@ public sealed record JsonHasProperty(JsonPath Path, string Property) : Assertion
 
 /// <summary>The JSON array or string at <paramref name="Path"/> has this length.</summary>
 public sealed record JsonLength(JsonPath Path, int Length) : Assertion;
+
+/// <summary>
+/// Whether a JSON value is there, as Chai sees it. A missing last property is <c>undefined</c> in JavaScript,
+/// which is not the same as JSON <c>null</c>.
+/// </summary>
+public enum Presence
+{
+    /// <summary>Neither missing nor null (<c>to.exist</c>).</summary>
+    Exists,
+
+    /// <summary>Not null, but may be missing (<c>to.not.be.null</c>).</summary>
+    NotNull,
+
+    /// <summary>Not missing, but may be null (<c>to.not.be.undefined</c>, <c>to.have.jsonBody(path)</c>).</summary>
+    Defined,
+}
+
+/// <summary>The JSON value at <paramref name="Path"/> is there, in the sense of <paramref name="Presence"/>.</summary>
+public sealed record JsonPresent(JsonPath Path, Presence Presence) : Assertion;
+
+/// <summary>The JSON string, array or object at <paramref name="Path"/> is not empty (<c>to.not.be.empty</c>).</summary>
+public sealed record JsonNotEmpty(JsonPath Path) : Assertion;
+
+/// <summary>A comparison of numbers: greater than, at least, less than or at most.</summary>
+public enum Comparison
+{
+    Above,
+    AtLeast,
+    Below,
+    AtMost,
+}
+
+/// <summary>The JSON number at <paramref name="Path"/> compares to <paramref name="Limit"/> (<c>to.be.above(0)</c>).</summary>
+public sealed record JsonCompare(JsonPath Path, Comparison Comparison, double Limit) : Assertion;
+
+/// <summary>The length of the JSON array or string at <paramref name="Path"/> compares to <paramref name="Limit"/>.</summary>
+public sealed record JsonLengthCompare(JsonPath Path, Comparison Comparison, double Limit) : Assertion;
 
 /// <summary>The response text equals <paramref name="Expected"/>, with line breaks normalized.</summary>
 public sealed record TextEquals(string Expected) : Assertion;

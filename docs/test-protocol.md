@@ -125,6 +125,7 @@ One row for each problem, also for small ones such as an unclear sentence.
 | 10 | A | 7 | The AI is not given the value of a variable that holds a JSON schema, so 4 checks are left | The schema is sent with the script | tool | Next version |
 | 11 | A | 7 | The AI cannot convert a check whose name is computed, so the same check is left 15 times | The check is converted once, for all requests | tool | Next version |
 | 12 | A | After the fix of 8 | The API answers 418 to `Create Booking`. Postman sends `Accept: */*` with every request, and the generated project does not | The requests work as in Postman | tool | Next version |
+| 13 | 100 collections | Rules | `pm.response.to.be.ok` was converted to "any 2xx". In Postman it means status 200 | The same meaning as in Postman | tool | Next version |
 
 ## After fixes
 
@@ -160,3 +161,93 @@ The code from the AI was read by hand. It uses `Assert.Equal` and the project's 
 imitate JavaScript. The four schemas from the variable are written as one assertion per field. The date format
 `yyyy-MM-dd` is checked too, which may be stricter than Postman's schema validator. The AI code has not yet been
 tested against a broken API, as the demo collection was.
+
+## Broad measurement: 100 public collections
+
+Three collections are too few to say how much of a normal collection the rules convert. So the rules were also
+measured on 100 public collections from GitHub, without AI and without sending any request.
+
+### How the collections were chosen
+
+[select.js](../tests/evaluation/corpus/select.js) searches GitHub for files named `*postman_collection*.json` that
+contain `pm.test` or `tests["`. The rules were decided before the measurement:
+
+- Postman format v2.0 or v2.1, at least 3 requests and at least 1 check in a test script.
+- Not a fork. At most one collection per repository and per API server, because many public collections are
+  exercises against the same few practice APIs.
+- The candidates are shuffled with a fixed seed (20261226) and taken in that order.
+
+The search gave 1,292 candidates. 100 were taken; on the way, 7 had fewer than 3 requests, 6 had the same server as
+one already taken, 3 were not v2, 2 were not JSON and 1 had no check. The 100 have 2,338 requests. The list, with
+repository, path and the exact file (Git blob), is in [collections.tsv](../tests/evaluation/corpus/collections.tsv).
+GitHub's search changes over time, so the list is what makes the measurement repeatable, not the search.
+
+[run.js](../tests/evaluation/corpus/run.js) runs `analyze`, `convert` and `dotnet build` on each collection and
+counts the checks in the reports. A check in a folder or collection script counts once for each request it runs
+for, as in Newman, so the reports have 3,438 checks.
+
+### What is not measured
+
+- The generated tests are not run. For 82 collections the server is not known, and the others are not ours to
+  test against. The measurement says that a check is converted and that the project builds, not that the check is
+  right. Whether converted checks behave as in Postman was tested on the demo API and on A, see below.
+- One collection, the RealWorld template (the same template as B), has 383 of the 3,438 checks. The median per
+  collection is therefore given too.
+
+### Result
+
+Date: 26 December 2026. Each step is a change to the rules, measured on the same 100 collections.
+
+| Step | Checks converted by rules | Median per collection | Projects that build |
+| --- | --- | --- | --- |
+| 0.2.0 (`85f2097`) | 2,033 (59 %) | 73 % | 100 |
+| Presence, emptiness, number comparisons, `oneOf`, JSON body | 2,285 (66 %) | 81 % | 100 |
+| A check that saves a variable is converted when the save is handled elsewhere | 2,323 (68 %) | 84 % | 100 |
+| Chai chains, `include` and `oneOf` on JSON values, `property` with a value, `within`, `undefined` | 2,435 (71 %) | 90 % | 100 |
+| Legacy forms: `hasOwnProperty`, `Array.isArray`, `Number.isInteger`, regular expressions | 2,553 (74 %) | 90 % | 100 |
+| Checks under `if` and `else` (`010cc9c`) | 2,850 (83 %) | 93 % | 100 |
+
+The rules for each step were chosen from what stopped the most collections, not the most checks, so that one big
+collection did not decide them.
+
+| Why a check is still TODO after the last step | Checks |
+| --- | --- |
+| Not recognized by the rules: a long tail of different forms | 298 |
+| Condition that the rules do not handle | 193 |
+| Saves a value that is computed, or under a condition that is not handled | 127 |
+| Loop | 57 |
+| JSON schema | 27 |
+| Function, JavaScript library or own request in the script | 22 |
+
+### Where the generated code differs from Postman
+
+Each rule was compared with Postman's assertion library (chai-postman) and with Chai, so that a converted check
+means the same thing. Four differences are known and accepted:
+
+1. In Postman, a variable that is saved inside a `pm.test` is not saved if an assertion before it fails. The
+   generated project saves it in the fixture whatever the assertions say.
+2. A variable that is saved in an `if` branch is saved by the generated project whatever the condition is.
+3. `environment.x` in the legacy syntax reads only the environment in Postman; the generated code reads the
+   variable from every scope.
+4. A save is reported as "Not needed" when nothing in the collection reads the variable. Another collection or a
+   later run could still read it.
+
+Where the meaning could not be kept, the check is left as TODO. For example `to.not.be.null` below
+`var user = json.user || {}` passes in Postman when `user` is missing, so it is not converted.
+
+### Regression check against real APIs
+
+Date: 26 December 2026. The same collections converted with 0.2.0 and with `010cc9c`, rules only, and run.
+
+| | 0.2.0 | `010cc9c` |
+| --- | --- | --- |
+| Demo: Newman, assertions passed / failed | 29 / 0 | 29 / 0 |
+| Demo: checks converted by rules | 25 | 25 |
+| Demo: tests passed / failed | 11 / 1 | 11 / 1 |
+| A: checks converted by rules | 41 | 44 |
+| A: tests passed / failed | 9 / 6 | 9 / 6 |
+
+The test classes of the demo are the same in both versions. The failed demo test needs a ticket that a pre-request
+script creates with its own request (D9), which only the AI converts. In A, the three new checks were read by hand
+and match the scripts; the token check passes against the API. The six failures in A have the same cause as before
+(the test data comes from a pre-request script), and the new `bookingid` check fails for that reason too.

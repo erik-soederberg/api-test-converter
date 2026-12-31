@@ -57,9 +57,15 @@ public static class ScriptConverter
             {
                 handled.Add(new HandledStatement(saved.Name, Source(script, statement)));
             }
-            else if (CheckOf(statement, aliases) is { } check)
+            else if (CheckOf(script, statement, aliases, handledVariables) is { } check)
             {
-                checks.Add(check);
+                checks.Add(check.Check);
+                handled.AddRange(check.Handled);
+            }
+            else if (statement is IfStatement conditional && ChecksUnderIf(script, conditional, aliases, handledVariables, null) is { } under)
+            {
+                checks.AddRange(under.Checks);
+                handled.AddRange(under.Handled);
             }
             else
             {
@@ -164,8 +170,15 @@ public static class ScriptConverter
     private static bool IsDeclaration(Statement statement) =>
         statement is VariableDeclaration or FunctionDeclaration or EmptyStatement;
 
-    /// <summary><c>pm.test("name", function () { ... })</c> or <c>tests["name"] = condition;</c>.</summary>
-    private static Check? CheckOf(Statement statement, Aliases aliases)
+    /// <summary>
+    /// <c>pm.test("name", function () { ... })</c> or <c>tests["name"] = condition;</c>, with the statements in it
+    /// that save a variable which the generated project saves in another way.
+    /// </summary>
+    private static (Check Check, IReadOnlyList<HandledStatement> Handled)? CheckOf(
+        string script,
+        Statement statement,
+        Aliases aliases,
+        IReadOnlySet<string>? handledVariables)
     {
         if (statement is not ExpressionStatement { Expression: var expression })
         {
@@ -177,16 +190,23 @@ public static class ScriptConverter
             && test.Callee is MemberExpression { Computed: false, Object: Identifier { Name: "pm" }, Property: Identifier { Name: "test" } }
             && CheckName(test.Arguments[0], aliases) is var (name, hasVariables))
         {
+            var handled = new List<HandledStatement>();
             var assertions = test.Arguments[1] switch
             {
-                FunctionExpression function => Assertions(function.Body.Body, aliases.Copy()),
-                ArrowFunctionExpression { Body: BlockStatement block } => Assertions(block.Body, aliases.Copy()),
+                FunctionExpression function => Assertions(script, function.Body.Body, aliases.Copy(), handledVariables, handled),
+                ArrowFunctionExpression { Body: BlockStatement block } => Assertions(script, block.Body, aliases.Copy(), handledVariables, handled),
                 ArrowFunctionExpression { Body: Expression single } =>
-                    AssertionRules.FromExpectation(single, aliases) is { } assertion ? [assertion] : null,
+                    AssertionRules.FromExpectation(single, aliases) is { } found ? [.. found] : null,
                 _ => null,
             };
 
-            return assertions is { Count: > 0 } ? new Check(name, assertions, hasVariables) : null;
+            // A test that only saves a variable fails in Postman only if the body is not JSON.
+            if (assertions is { Count: 0 } && handled.Count > 0)
+            {
+                assertions = [new BodyIsJson()];
+            }
+
+            return assertions is { Count: > 0 } ? (new Check(name, assertions, hasVariables), handled) : null;
         }
 
         // tests["name"] = condition;  (legacy syntax)
@@ -197,11 +217,78 @@ public static class ScriptConverter
             } assignment)
         {
             return AssertionRules.FromCondition(assignment.Right, aliases) is { } assertion
-                ? new Check(legacyName.Value, [assertion])
+                ? (new Check(legacyName.Value, [assertion]), [])
                 : null;
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The checks in an <c>if</c>, each with the condition under which it runs: the condition for the first branch,
+    /// its opposite for <c>else</c>, joined with the conditions of the <c>if</c> statements around it.
+    /// <see langword="null"/> unless the condition and every statement in the branches are converted, so an
+    /// <c>if</c> is converted whole or not at all, as a check is.
+    /// </summary>
+    /// <remarks>
+    /// A variable saved in a branch is saved by the generated project whatever the condition is.
+    /// </remarks>
+    private static (List<Check> Checks, List<HandledStatement> Handled)? ChecksUnderIf(
+        string script,
+        IfStatement statement,
+        Aliases aliases,
+        IReadOnlySet<string>? handledVariables,
+        Condition? outer)
+    {
+        if (AssertionRules.ConditionOf(statement.Test, aliases) is not { } condition)
+        {
+            return null;
+        }
+
+        var checks = new List<Check>();
+        var handled = new List<HandledStatement>();
+        var branches = new (Statement? Branch, Condition When)[] { (statement.Consequent, condition), (statement.Alternate, new Not(condition)) };
+
+        foreach (var (branch, when) in branches)
+        {
+            if (branch is null)
+            {
+                continue;
+            }
+
+            var combined = outer is null ? when : new All([outer, when]);
+            var local = aliases.Copy();
+            IEnumerable<Statement> body = branch is BlockStatement block ? block.Body : [branch];
+
+            foreach (var inner in body)
+            {
+                if (inner is EmptyStatement || local.TryDeclare(inner))
+                {
+                    continue;
+                }
+
+                if (VariableRules.SavedBy(inner, local) is { } saved && handledVariables?.Contains(saved.Name) == true)
+                {
+                    handled.Add(new HandledStatement(saved.Name, Source(script, inner)));
+                }
+                else if (CheckOf(script, inner, local, handledVariables) is { } check)
+                {
+                    checks.Add(check.Check with { When = combined });
+                    handled.AddRange(check.Handled);
+                }
+                else if (inner is IfStatement nested && ChecksUnderIf(script, nested, local, handledVariables, combined) is { } found)
+                {
+                    checks.AddRange(found.Checks);
+                    handled.AddRange(found.Handled);
+                }
+                else
+                {
+                    return null;
+                }
+            }
+        }
+
+        return checks.Count > 0 ? (checks, handled) : null;
     }
 
     /// <summary>
@@ -242,7 +329,17 @@ public static class ScriptConverter
     }
 
     /// <summary>The assertions in the body of a <c>pm.test</c>, or <see langword="null"/> if any statement is not recognized.</summary>
-    private static List<Assertion>? Assertions(IEnumerable<Statement> body, Aliases aliases)
+    /// <remarks>
+    /// Saving a variable is not a check. When the generated project saves the variable in another way, the statement
+    /// is added to <paramref name="handled"/> and the check can still be converted. One difference remains: in Postman,
+    /// a failed assertion before the statement stops the test function, so the variable is not saved.
+    /// </remarks>
+    private static List<Assertion>? Assertions(
+        string script,
+        IEnumerable<Statement> body,
+        Aliases aliases,
+        IReadOnlySet<string>? handledVariables,
+        List<HandledStatement> handled)
     {
         var assertions = new List<Assertion>();
 
@@ -253,13 +350,19 @@ public static class ScriptConverter
                 continue;
             }
 
+            if (VariableRules.SavedBy(statement, aliases) is { } saved && handledVariables?.Contains(saved.Name) == true)
+            {
+                handled.Add(new HandledStatement(saved.Name, Source(script, statement)));
+                continue;
+            }
+
             if (statement is not ExpressionStatement { Expression: var expression }
-                || AssertionRules.FromExpectation(expression, aliases) is not { } assertion)
+                || AssertionRules.FromExpectation(expression, aliases) is not { } found)
             {
                 return null;
             }
 
-            assertions.Add(assertion);
+            assertions.AddRange(found);
         }
 
         return assertions;

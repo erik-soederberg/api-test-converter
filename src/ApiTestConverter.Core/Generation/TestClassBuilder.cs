@@ -87,8 +87,10 @@ internal sealed class TestClassBuilder(
             _code.Line($"using var response = await SendAsync(request, {authExpression});");
         }
 
-        // Variables that are saved by the fixture (the token) or by the tests that need them.
+        // Variables that are saved by the fixture (the token) or by the tests that need them, and variables
+        // that nothing reads, so saving them changes no test.
         var handled = new HashSet<string>(flow.SharedBy(request), StringComparer.Ordinal);
+        handled.UnionWith(VariableRules.ChangedIn(group.Scripts.Test).Concat(VariableRules.ChangedIn(request.Scripts.Test)).Where(v => !flow.IsRead(v)));
         var token = ReferenceEquals(tokenSource?.Request, request) ? tokenSource!.Variable : null;
         if (token is not null)
         {
@@ -116,7 +118,9 @@ internal sealed class TestClassBuilder(
             foreach (var statement in conversion.HandledElsewhere)
             {
                 _code.Line();
-                var where = statement.Variable == token ? "Done once by ApiClientFixture" : "Done by the tests that need the value";
+                var where = statement.Variable == token ? "Done once by ApiClientFixture"
+                    : flow.IsRead(statement.Variable) ? "Done by the tests that need the value"
+                    : "Not needed, nothing in the collection reads the variable";
                 _code.Line($"// {where}: {CSharpCode.SingleLine(secrets.Apply(statement.Source))}");
             }
 

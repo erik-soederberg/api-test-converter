@@ -359,6 +359,7 @@ public sealed class XunitProjectGenerator
           </ItemGroup>
 
           <ItemGroup>
+            <Using Include="System.Text.RegularExpressions" />
             <Using Include="Xunit" />
           </ItemGroup>
 

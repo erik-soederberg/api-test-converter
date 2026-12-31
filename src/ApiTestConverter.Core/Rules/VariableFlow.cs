@@ -21,6 +21,8 @@ public sealed partial class VariableFlow
 {
     private readonly Dictionary<TestRequest, List<VariableNeed>> _needs = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TestRequest, HashSet<string>> _shared = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<string> _read = new(StringComparer.Ordinal);
+    private bool _readsUnknown;
 
     private VariableFlow()
     {
@@ -36,6 +38,12 @@ public sealed partial class VariableFlow
     /// <summary>Variables that <paramref name="request"/> saves and that other requests need.</summary>
     public IReadOnlySet<string> SharedBy(TestRequest request) =>
         _shared.TryGetValue(request, out var variables) ? variables : new HashSet<string>();
+
+    /// <summary>
+    /// Whether anything in the suite may read <paramref name="variable"/>: a <c>{{name}}</c> in a request, a variable
+    /// value or a script, or a script that reads it. If not, saving it changes no test.
+    /// </summary>
+    public bool IsRead(string variable) => _readsUnknown || _read.Contains(variable);
 
     /// <summary>Analyzes a suite.</summary>
     /// <param name="suite">The suite, with requests in the order Postman runs them.</param>
@@ -76,7 +84,39 @@ public sealed partial class VariableFlow
         }
 
         flow.Producers = order.Where(flow._shared.ContainsKey).ToList();
+        flow.FindReads(suite);
         return flow;
+    }
+
+    private void FindReads(TestSuite suite)
+    {
+        var scripts = new List<TestScripts> { suite.Scripts };
+        var texts = suite.Variables.Select(v => v.Value).ToList();
+
+        foreach (var group in suite.Groups)
+        {
+            scripts.Add(group.Scripts);
+            foreach (var request in group.Requests)
+            {
+                scripts.Add(request.Scripts);
+                texts.AddRange(
+                [
+                    request.Url,
+                    request.Body?.Content ?? "",
+                    .. request.Headers.Concat(request.Body?.Fields ?? []).SelectMany(h => new[] { h.Name, h.Value }),
+                    .. request.Auth.Parameters.Values,
+                ]);
+            }
+        }
+
+        foreach (var script in scripts.SelectMany(s => new[] { s.PreRequest, s.Test }).OfType<string>())
+        {
+            texts.Add(script);
+            _read.UnionWith(VariableRules.ReadIn(script, out var unknown));
+            _readsUnknown |= unknown;
+        }
+
+        _read.UnionWith(texts.SelectMany(text => Reference().Matches(text ?? "")).Select(m => m.Groups["name"].Value));
     }
 
     private void Add(TestRequest request, VariableNeed need)
@@ -97,12 +137,19 @@ public sealed partial class VariableFlow
     }
 
     /// <summary>
-    /// Variables in the URL, headers, body, auth and converted checks, except those that the
-    /// request's own pre-request scripts set.
+    /// Variables in the URL, headers, body and auth, and variables that the scripts of the request read, except those
+    /// that the request's own pre-request scripts set.
     /// </summary>
+    /// <remarks>
+    /// A read in a script counts even if the rules do not convert the script: the AI converts it later, and its code
+    /// reads the same variable. Reading it in a converted check, as in <c>to.eql(pm.variables.get("id"))</c>, counts too.
+    /// </remarks>
     private static IEnumerable<string> UsedBy(TestSuite suite, TestGroup group, TestRequest request)
     {
-        var scripts = new[] { suite.Scripts, group.Scripts, request.Scripts };
+        var scripts = new[] { suite.Scripts, group.Scripts, request.Scripts }
+            .SelectMany(s => new[] { s.PreRequest, s.Test })
+            .OfType<string>()
+            .ToList();
 
         IEnumerable<string?> texts =
         [
@@ -110,19 +157,16 @@ public sealed partial class VariableFlow
             request.Body?.Content,
             .. request.Headers.Concat(request.Body?.Fields ?? []).SelectMany(h => new[] { h.Name, h.Value }),
             .. request.Auth.Parameters.Values,
+            .. scripts,
         ];
 
-        var inRequest = texts.SelectMany(text => Reference().Matches(text ?? "")).Select(m => m.Groups["name"].Value);
-        var inChecks = scripts
-            .SelectMany(s => ScriptConverter.Convert(s.Test).Checks)
-            .SelectMany(check => check.Assertions)
-            .OfType<JsonEqualsVariable>()
-            .Select(assertion => assertion.Variable);
-        var setBefore = scripts
+        var referenced = texts.SelectMany(text => Reference().Matches(text ?? "")).Select(m => m.Groups["name"].Value);
+        var readByScripts = scripts.SelectMany(script => VariableRules.ReadIn(script, out _));
+        var setBefore = new[] { suite.Scripts, group.Scripts, request.Scripts }
             .SelectMany(s => PreRequestConverter.Convert(s.PreRequest).Assignments)
             .Select(assignment => assignment.Variable);
 
-        return inRequest.Concat(inChecks).Distinct(StringComparer.Ordinal).Except(setBefore, StringComparer.Ordinal).ToList();
+        return referenced.Concat(readByScripts).Distinct(StringComparer.Ordinal).Except(setBefore, StringComparer.Ordinal).ToList();
     }
 
     [GeneratedRegex(@"\{\{(?<name>[^{}]+)\}\}")]

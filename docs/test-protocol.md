@@ -125,7 +125,8 @@ One row for each problem, also for small ones such as an unclear sentence.
 | 10 | A | 7 | The AI is not given the value of a variable that holds a JSON schema, so 4 checks are left | The schema is sent with the script | tool | Next version |
 | 11 | A | 7 | The AI cannot convert a check whose name is computed, so the same check is left 15 times | The check is converted once, for all requests | tool | Next version |
 | 12 | A | After the fix of 8 | The API answers 418 to `Create Booking`. Postman sends `Accept: */*` with every request, and the generated project does not | The requests work as in Postman | tool | Next version |
-| 13 | 100 collections | Rules | `pm.response.to.be.ok` was converted to "any 2xx". In Postman it means status 200 | The same meaning as in Postman | tool | Next version |
+| 13 | 100 collections | Rules | `pm.response.to.be.ok` was converted to "any 2xx". In Postman it means status 200 | The same meaning as in Postman | tool | 0.3.0 |
+| 14 | A | 8 | With the first build of 0.3.0, `Get Booking IDs Includes New Booking` failed with AI: the rules now convert the check that saves `bookingId`, and the tool did not see that the AI code of a later request reads it | Variables that a script reads count as needs, also in scripts that the AI converts | tool | 0.3.0 (`b4d6542`) |
 
 ## After fixes
 
@@ -161,6 +162,49 @@ The code from the AI was read by hand. It uses `Assert.Equal` and the project's 
 imitate JavaScript. The four schemas from the variable are written as one assertion per field. The date format
 `yyyy-MM-dd` is checked too, which may be stricter than Postman's schema validator. The AI code has not yet been
 tested against a broken API, as the demo collection was.
+
+## Third round
+
+Date: 31 December 2026 (A)\
+Version: `0.3.0+b4d654214b874737ba8ef6c6bd0c556c14e4ad95`
+
+| | A | B | C |
+| --- | --- | --- | --- |
+| Newman: assertions passed / failed | 57 / 0 | | |
+| Converted by rules | 44 (77 %) | | |
+| Left as TODO, rules only | 13 (23 %) | | |
+| Builds without changes (yes/no) | yes | | |
+| Tests passed / failed, rules only | 8 / 7 | | |
+| Converted by AI | 13 (23 %) | | not tested |
+| Left as TODO, with AI | 0 | | not tested |
+| Tests passed / failed, with AI | 15 / 0 | | not tested |
+
+### A: what changed
+
+| | 0.2.0 | 0.3.0 |
+| --- | --- | --- |
+| Checks converted by rules | 41 | 44 |
+| Checks converted by AI | 16 | 13 |
+| Requests that the AI was asked about | 7 | 6 |
+| Input tokens (of which cached) | 50,353 (29,946) | 49,523 (44,735) |
+| Output tokens | 12,049 | 11,150 |
+| Time with AI | 1 min 58 s | 1 min 51 s |
+| Tests passed / failed, rules only | 9 / 6 | 8 / 7 |
+| Tests passed / failed, with AI | 15 / 0 | 15 / 0 |
+
+The rules now convert three more checks: two that also save a variable, and one with `to.be.undefined`.
+
+Without AI, one more test fails, and that is right. `Get Booking IDs Includes New Booking` reads `bookingId` in its
+script. In 0.3.0 the test says so and gets the id from the fixture, so it fails with the same message as the five
+other tests that need the booking: "Could not get "bookingId": the request "Create Booking with Dynamic Test Data"
+returned 400 Bad Request". In 0.2.0 it passed without AI only because the part that reads the id was a TODO.
+
+The first build of 0.3.0 (`ff396b4`) gave 14 / 1 with AI. That was problem 14, fixed before this round.
+
+The code from the AI was read by hand for the five checks of the booking requests. It uses the project's assertions,
+also the new ones (`JsonAssert.IsInteger`, `JsonAssert.NotEmpty`, `Assert.Matches` with `RegexOptions.ECMAScript`).
+In one place it checks a whole number with `GetDecimal() % 1 == 0` instead of `JsonAssert.IsInteger`; that is
+correct but not uniform.
 
 ## Broad measurement: 100 public collections
 

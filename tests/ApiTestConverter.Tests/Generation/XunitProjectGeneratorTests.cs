@@ -442,11 +442,26 @@ public class XunitProjectGeneratorTests
     }
 
     [Theory]
-    [InlineData("console.log(pm.collectionVariables.get(\"id\"));")]
-    [InlineData("const name = \"id\"; console.log(pm.collectionVariables.get(name));")]
-    public void Saving_a_variable_that_a_script_may_read_is_kept_as_todo(string preRequest)
+    [InlineData("pre-request")]
+    [InlineData("test")]
+    public void Variable_that_a_later_script_reads_is_saved_for_that_request(string script)
     {
-        var reader = Request("B") with { Scripts = new TestScripts(preRequest, null) };
+        // The script is not converted by the rules, but the AI's code reads the same variable.
+        const string reads = "if (isReady()) { console.log(pm.collectionVariables.get(\"id\")); }";
+        var reader = Request("B") with { Scripts = script == "test" ? new TestScripts(null, reads) : new TestScripts(reads, null) };
+
+        var project = _generator.Generate(Suite(Request("A") with { Scripts = Saves("id") }, reader));
+        var tests = Content(project, "FolderTests.cs");
+
+        Assert.Equal(new[] { "A" }, project.SharedRequestNames);
+        Assert.Contains("Fixture.SaveFromJson(await Fixture.AAsync(), \"id\", \"A\", \"id\");", tests);
+        Assert.Contains("// Done by the tests that need the value: pm.collectionVariables.set(\"id\", pm.response.json().id);", tests);
+    }
+
+    [Fact]
+    public void Saving_a_variable_that_a_script_may_read_by_a_computed_name_is_kept_as_todo()
+    {
+        var reader = Request("B") with { Scripts = new TestScripts("const name = \"id\"; console.log(pm.collectionVariables.get(name));", null) };
 
         var project = _generator.Generate(Suite(Request("A") with { Scripts = Saves("id") }, reader));
 

@@ -137,12 +137,19 @@ public sealed partial class VariableFlow
     }
 
     /// <summary>
-    /// Variables in the URL, headers, body, auth and converted checks, except those that the
-    /// request's own pre-request scripts set.
+    /// Variables in the URL, headers, body and auth, and variables that the scripts of the request read, except those
+    /// that the request's own pre-request scripts set.
     /// </summary>
+    /// <remarks>
+    /// A read in a script counts even if the rules do not convert the script: the AI converts it later, and its code
+    /// reads the same variable. Reading it in a converted check, as in <c>to.eql(pm.variables.get("id"))</c>, counts too.
+    /// </remarks>
     private static IEnumerable<string> UsedBy(TestSuite suite, TestGroup group, TestRequest request)
     {
-        var scripts = new[] { suite.Scripts, group.Scripts, request.Scripts };
+        var scripts = new[] { suite.Scripts, group.Scripts, request.Scripts }
+            .SelectMany(s => new[] { s.PreRequest, s.Test })
+            .OfType<string>()
+            .ToList();
 
         IEnumerable<string?> texts =
         [
@@ -150,21 +157,16 @@ public sealed partial class VariableFlow
             request.Body?.Content,
             .. request.Headers.Concat(request.Body?.Fields ?? []).SelectMany(h => new[] { h.Name, h.Value }),
             .. request.Auth.Parameters.Values,
+            .. scripts,
         ];
 
-        var inRequest = texts.SelectMany(text => Reference().Matches(text ?? "")).Select(m => m.Groups["name"].Value);
-        // Every saved variable counts as handled here, so a check that also saves a variable is seen;
-        // which saves really are handled is not known until the flow is done.
-        var inChecks = scripts
-            .SelectMany(s => ScriptConverter.Convert(s.Test, VariableRules.ChangedIn(s.Test)).Checks)
-            .SelectMany(check => check.Assertions)
-            .OfType<JsonEqualsVariable>()
-            .Select(assertion => assertion.Variable);
-        var setBefore = scripts
+        var referenced = texts.SelectMany(text => Reference().Matches(text ?? "")).Select(m => m.Groups["name"].Value);
+        var readByScripts = scripts.SelectMany(script => VariableRules.ReadIn(script, out _));
+        var setBefore = new[] { suite.Scripts, group.Scripts, request.Scripts }
             .SelectMany(s => PreRequestConverter.Convert(s.PreRequest).Assignments)
             .Select(assignment => assignment.Variable);
 
-        return inRequest.Concat(inChecks).Distinct(StringComparer.Ordinal).Except(setBefore, StringComparer.Ordinal).ToList();
+        return referenced.Concat(readByScripts).Distinct(StringComparer.Ordinal).Except(setBefore, StringComparer.Ordinal).ToList();
     }
 
     [GeneratedRegex(@"\{\{(?<name>[^{}]+)\}\}")]
